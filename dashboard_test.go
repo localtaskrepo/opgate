@@ -253,12 +253,12 @@ func TestOverviewActiveGrantsAndKeysLinkToRevoke(t *testing.T) {
 	e.b.Wait(context.Background(), r)
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := ssh.MarshalPrivateKey(priv, "router")
-	if err := e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate server key/private key", 30*time.Minute); err != nil {
+	if err := e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate server key/private key", 30*time.Minute, nil); err != nil {
 		t.Fatal(err)
 	}
 	_, priv2, _ := ed25519.GenerateKey(rand.Reader)
 	block2, _ := ssh.MarshalPrivateKey(priv2, "agent")
-	e.b.keys.AddKey(string(pem.EncodeToMemory(block2)), "op://Agents/opgate build key/private key", 0)
+	e.b.keys.AddKey(string(pem.EncodeToMemory(block2)), "op://Agents/opgate build key/private key", 0, nil)
 
 	_, page := e.getPage("/")
 	for _, s := range []string{"Secrets · same again", "Cloudflare", "Server key", "Build key", "SSH key · no approval", "min left"} {
@@ -470,14 +470,14 @@ func TestOverviewStateAndHistory(t *testing.T) {
 	// routine uses of the autoloaded key change neither the signature nor the History tab's first page
 	for i := 0; i < 3; i++ {
 		e.b.keyUsed(keyMeta{Ref: "op://Agents/opgate build key/private key", Loaded: time.Now()}, "SHA256:m",
-			procsFromArgs([]string{"/usr/bin/ssh git@github.com git-receive-pack", "git push", "-zsh"}))
+			procsFromArgs([]string{"/usr/bin/ssh git@github.com git-receive-pack", "git push", "-zsh"}), false)
 	}
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := ssh.MarshalPrivateKey(priv, "agent")
-	e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate build key/private key", 0)
+	e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate build key/private key", 0, nil)
 	s2 := state()
 	e.b.keyUsed(keyMeta{Ref: "op://Agents/opgate build key/private key", Loaded: time.Now()}, "SHA256:m",
-		procsFromArgs([]string{"/usr/bin/ssh nas true", "-zsh"}))
+		procsFromArgs([]string{"/usr/bin/ssh nas true", "-zsh"}), false)
 	if state() != s2 {
 		t.Error("an agent key use changed the page signature")
 	}
@@ -507,7 +507,7 @@ func TestOverviewUpcomingAndActions(t *testing.T) {
 	}, now)
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := ssh.MarshalPrivateKey(priv, "router")
-	e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate server key/private key", 30*time.Minute)
+	e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate server key/private key", 30*time.Minute, nil)
 	_, page := e.getPage("/")
 	up := page[strings.Index(page, "Expiring in the next 90 days"):]
 	up = up[:strings.Index(up, "</ol>")]

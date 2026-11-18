@@ -152,7 +152,7 @@ func TestRevokedAutoloadKeyNeedsThePasskey(t *testing.T) {
 	e.store.set(ref, string(pem.EncodeToMemory(block)))
 	e.store.set("op://Agents/opgate/autoload", ref)
 	e.b.autoload(context.Background())
-	e.b.keyUsed(keyMeta{Ref: ref, Loaded: time.Now()}, strings.Fields(e.b.keys.Keys()[0])[0], procsFromArgs([]string{"git commit", "-zsh"}))
+	e.b.keyUsed(keyMeta{Ref: ref, Loaded: time.Now()}, strings.Fields(e.b.keys.Keys()[0])[0], procsFromArgs([]string{"git commit", "-zsh"}), false)
 	var tag string
 	for _, act := range e.b.activity {
 		tag = act.Tag
@@ -247,7 +247,7 @@ func TestShortTTLsAreRefused(t *testing.T) {
 	ag := newAgent("/nonexistent")
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := ssh.MarshalPrivateKey(priv, "k")
-	ag.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/k/private key", 300*time.Millisecond)
+	ag.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/k/private key", 300*time.Millisecond, nil)
 	time.Sleep(1500 * time.Millisecond)
 	if len(ag.Keys()) != 0 {
 		t.Fatal("a key with a sub-second lifetime stayed loaded")

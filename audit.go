@@ -37,7 +37,7 @@ func (a *Audit) Log(r *Request, event, by, detail string) {
 	line, _ := json.Marshal(map[string]any{
 		"time": time.Now().Format(time.RFC3339), "id": r.ID, "event": event, "kind": r.Kind, "refs": r.Refs,
 		"ttl": r.TTL.String(), "reason": clip(r.Reason, auditMaxReason), "caller": caller, "cwd": r.Cwd, "by": by,
-		"project": r.Asker.Project, "root": r.Asker.Root,
+		"project": r.Asker.Project, "root": r.Asker.Root, "host": r.Host,
 		"detail": clip(detail, auditMaxArg),
 	})
 	a.mu.Lock()

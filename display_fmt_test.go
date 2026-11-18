@@ -87,8 +87,8 @@ func TestHistoryKeyUseByLoadRoute(t *testing.T) {
 	}
 
 	// keyUsed writes the route: an autoloaded key (no end) and an approved one (an end)
-	e.b.keyUsed(keyMeta{Ref: "op://Agents/a/k", Loaded: time.Now()}, "SHA256:a", nil)
-	e.b.keyUsed(keyMeta{Ref: "op://Agents/b/k", Loaded: time.Now(), Until: time.Now().Add(time.Hour)}, "SHA256:b", nil)
+	e.b.keyUsed(keyMeta{Ref: "op://Agents/a/k", Loaded: time.Now()}, "SHA256:a", nil, false)
+	e.b.keyUsed(keyMeta{Ref: "op://Agents/b/k", Loaded: time.Now(), Until: time.Now().Add(time.Hour)}, "SHA256:b", nil, false)
 	b, _ := os.ReadFile(e.b.cfg.AuditLog)
 	if !strings.Contains(string(b), `"by":"autoload"`) || !strings.Contains(string(b), `"by":"approval"`) {
 		t.Errorf("audit:\n%s", b)

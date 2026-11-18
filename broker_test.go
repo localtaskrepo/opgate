@@ -431,7 +431,7 @@ func TestAgentSignsOwnKeysAndIsReadOnly(t *testing.T) {
 	ag := newAgent("/nonexistent")
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := ssh.MarshalPrivateKey(priv, "git")
-	if err := ag.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/git/private key", 0); err != nil {
+	if err := ag.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/git/private key", 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := newSession(ag, nil)
@@ -568,7 +568,7 @@ func TestAutoloadedKeyDailyNotice(t *testing.T) {
 	e.b.keys.OnUse = e.b.keyUsed
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	block, _ := ssh.MarshalPrivateKey(priv, "agent")
-	e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate build key/private key", 0)
+	e.b.keys.AddKey(string(pem.EncodeToMemory(block)), "op://Agents/opgate build key/private key", 0, nil)
 	s := newSession(e.b.keys, nil)
 	keys, _ := s.List()
 	pk, _ := ssh.ParsePublicKey(keys[0].Blob)
@@ -708,7 +708,7 @@ func TestRevokeGrantAndKey(t *testing.T) {
 	ps[0].PID, ps[0].Start = live.PID, live.Start
 	loaded := e.b.keys.Loaded()[0].keyMeta // the load the agent reports (Revoke checks it is still this one)
 	loaded.Uses = 1
-	e.b.keyUsed(loaded, fp, ps)
+	e.b.keyUsed(loaded, fp, ps, false)
 	tag = ""
 	e.b.mu.Lock()
 	for _, act := range e.b.activity {

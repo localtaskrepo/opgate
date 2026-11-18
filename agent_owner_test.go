@@ -60,7 +60,7 @@ func TestAgentsDontGetOwnerKeys(t *testing.T) {
 	}()
 	ag := newAgent(sock)
 	minePEM, minePub := edPEM(t, "agent")
-	if err := ag.AddKey(minePEM, "op://Agents/opgate build key/private key", 0); err != nil {
+	if err := ag.AddKey(minePEM, "op://Agents/opgate build key/private key", 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	human := sessionAs(ag, []proc{{Exe: "/usr/bin/ssh"}, {Exe: "/bin/zsh"}, {Exe: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"}})
@@ -89,8 +89,8 @@ func TestAutoloadedKeyKeepsNoLifetime(t *testing.T) {
 	ag := newAgent("/nonexistent")
 	p, _ := edPEM(t, "agent")
 	ref := "op://Agents/opgate build key/private key"
-	ag.AddKey(p, ref, 0)
-	if err := ag.AddKey(p, ref, time.Minute); err != nil {
+	ag.AddKey(p, ref, 0, nil)
+	if err := ag.AddKey(p, ref, time.Minute, nil); err != nil {
 		t.Fatal(err)
 	}
 	if k, ok := ag.LoadedRef(ref); !ok || !k.Until.IsZero() {

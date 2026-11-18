@@ -21,13 +21,14 @@ import (
 	"time"
 )
 
-const version = "0.24.1"
+const version = "0.25.0"
 
 const usage = `opgate: phone-approved 1Password access for agents
 
   opgate read  --reason TEXT REF...             print the values (one per line) after approval
   opgate run   --reason TEXT --env VAR=REF... -- CMD [ARGS]   run CMD with the values in its environment
-  opgate ssh-add --reason TEXT [--ttl 15m] REF  load an ssh key into opgate's agent for a while
+  opgate ssh-add --reason TEXT [--ttl 15m] [--host NAME] REF
+                                                load an ssh key into opgate's agent for a while (only for NAME)
   opgate mode [auto|phone|touchid]              show or set how secrets are fetched (also for "op read/run")
   opgate guide                                  how agents should use opgate (print this into your context)
   opgate status                                 pending requests and loaded keys
@@ -67,6 +68,7 @@ func main() {
 	reason := fs.String("reason", os.Getenv("OPGATE_REASON"), "what for and why")
 	ttl := fs.Duration("ttl", 0, "ssh-add: how long the key should stay loaded (default 15m; the owner can change it)")
 	name := fs.String("name", "phone", "enroll: passkey name")
+	host := fs.String("host", "", "ssh-add: the only host the key may sign for (ssh config name; its keys from known_hosts)")
 	fresh := fs.Bool("fresh", false, "keychain-check: from a new process, without waiting for a prompt")
 	var envs envFlags
 	fs.Var(&envs, "env", "run: VAR=op://... (repeatable)")
@@ -113,10 +115,10 @@ func main() {
 		err = run(envs, fs.Args(), *reason, cwd)
 	case "ssh-add":
 		if fs.NArg() != 1 {
-			err = errors.New("usage: opgate ssh-add [--ttl 1h] --reason TEXT op://<vault>/<item>/<field>")
+			err = errors.New("usage: opgate ssh-add [--ttl 1h] [--host NAME] --reason TEXT op://<vault>/<item>/<field>")
 			break
 		}
-		if _, err = request(RequestIn{Kind: KindSSH, Refs: fs.Args(), TTL: *ttl, Reason: *reason, Cwd: cwd}, ""); err == nil {
+		if _, err = request(RequestIn{Kind: KindSSH, Refs: fs.Args(), TTL: *ttl, Host: *host, Reason: *reason, Cwd: cwd}, ""); err == nil {
 			fmt.Fprintf(os.Stderr, "opgate: %s loaded (opgate status shows until when)\n", friendlyItem(fs.Arg(0)))
 		}
 	case "enroll":

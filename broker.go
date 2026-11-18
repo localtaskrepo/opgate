@@ -36,6 +36,7 @@ type RequestIn struct {
 	Cwd    string        `json:"cwd,omitempty"`
 	Name   string        `json:"name,omitempty"`  // enroll: passkey name
 	Route  string        `json:"route,omitempty"` // record: how the client got the values (record.go)
+	Host   string        `json:"host,omitempty"`  // ssh: the only host the key may sign for (hostbind.go)
 }
 
 // Request is a pending or decided request. Caller is filled in by the server (peer process chain), not the client.
@@ -47,9 +48,10 @@ type Request struct {
 	Warning   string   `json:"-"`      // told to the client with the pending message
 	ident     string   // what a "same again" grant is tied to (identify)
 	procs     []proc
-	Created   time.Time `json:"created"`
-	Expires   time.Time `json:"expires"`
-	Challenge []byte    `json:"-"`
+	host      *hostLimit // ssh with Host: its keys from known_hosts, looked up before the owner is asked
+	Created   time.Time  `json:"created"`
+	Expires   time.Time  `json:"expires"`
+	Challenge []byte     `json:"-"`
 
 	mu        sync.Mutex
 	timer     *time.Timer
@@ -117,6 +119,7 @@ type Broker struct {
 	notify Notifier
 	push   *notifyRouter // web push devices and settings (nil in tests that don't need them)
 	keys   *Agent
+	hosts  func(name string) (*hostLimit, error) // --host's keys (serve: sshHostKeys)
 	wa     *webauthn.WebAuthn
 	audit  *Audit
 	now    func() time.Time
@@ -161,7 +164,7 @@ func newBroker(cfg Config, store SecretStore, n Notifier, keys *Agent, audit *Au
 	if err != nil {
 		return nil, err
 	}
-	return &Broker{cfg: cfg, store: store, notify: n, keys: keys, wa: wa, audit: audit, now: time.Now,
+	return &Broker{cfg: cfg, store: store, notify: n, keys: keys, hosts: sshHostKeys, wa: wa, audit: audit, now: time.Now,
 		pending: map[string]*Request{}, grants: map[string]*grant{}, revokedRefs: map[string]bool{},
 		ended: map[string]ended{}}, nil
 }
@@ -174,6 +177,9 @@ func randomID(n int) string {
 
 // validate checks a request before anyone is bothered with it.
 func (b *Broker) validate(in *RequestIn) error {
+	if in.Kind != KindSSH && in.Host != "" {
+		return errors.New("--host is for ssh-add only")
+	}
 	switch in.Kind {
 	case KindSecrets:
 		if len(in.Refs) == 0 || len(in.Refs) > 8 {
@@ -194,6 +200,9 @@ func (b *Broker) validate(in *RequestIn) error {
 		}
 		if k, ok := b.keys.LoadedRef(in.Refs[0]); ok && k.Until.IsZero() {
 			return errors.New("this key is already loaded for good (no approval needed): just use it")
+		}
+		if in.Host != "" && !hostName.MatchString(in.Host) {
+			return fmt.Errorf("not a host name: %q", in.Host)
 		}
 	case KindRestore:
 		return errors.New("restore requests come from the page only")
@@ -266,10 +275,10 @@ func challengeFor(r *Request) []byte {
 	h := sha256.New()
 	// strings and a duration always encode, and writing to a hash never fails
 	_ = json.NewEncoder(h).Encode(struct {
-		ID, Kind, Reason string
-		Refs, Caller     []string
-		TTL              time.Duration
-	}{r.ID, r.Kind, r.Reason, r.Refs, r.Caller, r.TTL})
+		ID, Kind, Reason, Host string
+		Refs, Caller           []string
+		TTL                    time.Duration
+	}{r.ID, r.Kind, r.Reason, r.Host, r.Refs, r.Caller, r.TTL})
 	h.Write([]byte(randomID(16)))
 	return h.Sum(nil)
 }
@@ -295,9 +304,16 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 			return nil, fmt.Errorf("refused, nobody was asked: %w", err)
 		}
 	}
+	var host *hostLimit
+	if in.Host != "" {
+		var err error
+		if host, err = b.hosts(in.Host); err != nil {
+			return nil, fmt.Errorf("refused, nobody was asked: --host %s: %w", in.Host, err)
+		}
+	}
 	now := b.now()
 	r := &Request{RequestIn: in, ID: randomID(12), Caller: argsOf(ps), Created: now, Expires: now.Add(b.cfg.PendingTTL.Duration),
-		done: make(chan struct{}), procs: ps}
+		done: make(chan struct{}), procs: ps, host: host}
 	r.Asker, r.ident = identify(ps)
 	r.Challenge = challengeFor(r)
 	if in.Kind == KindEnroll { // another local process that sees the ID (opgate status) must not register its own key
@@ -410,6 +426,9 @@ func (b *Broker) decide(r *Request, res Result) bool {
 	detail := out.Error
 	if out.Status == "approved" && r.Kind == KindSSH {
 		detail = "loaded for " + human(r.effectiveTTL(res))
+		if r.host != nil {
+			detail += ", only for " + r.host.Label() + " (" + strings.Join(r.host.Fingerprints(), ", ") + ")"
+		}
 	}
 	b.audit.Log(r, out.Status, res.By, detail)
 	if err := b.notify.Done(r, out); err != nil {
@@ -448,7 +467,7 @@ func (b *Broker) finish(r *Request, res Result) {
 			b.mu.Unlock()
 			key, err := b.store.Resolve(ctx, r.Refs[0])
 			if err == nil {
-				err = b.keys.AddKey(key, r.Refs[0], 0)
+				err = b.keys.AddKey(key, r.Refs[0], 0, nil)
 			}
 			if err != nil {
 				res = Result{Status: "error", Error: fmt.Sprintf("loading %s: %v", r.Refs[0], err)}
@@ -456,7 +475,7 @@ func (b *Broker) finish(r *Request, res Result) {
 		case KindSSH:
 			key, err := b.store.Resolve(ctx, r.Refs[0])
 			if err == nil {
-				err = b.keys.AddKey(key, r.Refs[0], r.effectiveTTL(res))
+				err = b.keys.AddKey(key, r.Refs[0], r.effectiveTTL(res), r.host)
 			}
 			if err != nil {
 				res = Result{Status: "error", Error: fmt.Sprintf("loading %s: %v", r.Refs[0], err)}
@@ -504,8 +523,9 @@ func (b *Broker) Pending() []*Request {
 }
 
 // keyUsed records a signature with one of opgate's ssh keys: audit, the key's activity (per load for approved
-// keys, per day for autoloaded ones like the agent key) and its updating notice.
-func (b *Broker) keyUsed(m keyMeta, fp string, ps []proc) {
+// keys, per day for autoloaded ones like the agent key) and its updating notice. bound: ssh named the host
+// (session-bind); a host-limited key only signs unbound or on its own host.
+func (b *Broker) keyUsed(m keyMeta, fp string, ps []proc, bound bool) {
 	caller := argsOf(ps)
 	cmd := keyUseCommand(caller)
 	asker, _ := identify(ps)
@@ -519,7 +539,14 @@ func (b *Broker) keyUsed(m keyMeta, fp string, ps []proc) {
 	if kind == "daily" {
 		by = KeyAutoload
 	}
-	b.audit.Log(r, "key-used", by, fmt.Sprintf("use %d of this load", m.Uses))
+	detail := fmt.Sprintf("use %d of this load", m.Uses)
+	switch {
+	case m.Host != nil && bound:
+		detail += ", on " + m.Host.Label()
+	case m.Host != nil:
+		detail += ", connection not bound to a host (" + m.Host.Label() + " not checked)"
+	}
+	b.audit.Log(r, "key-used", by, detail)
 	seed := Activity{Kind: kind, Title: capitalize(friendlyItem(m.Ref)), Ref: m.Ref, KeyFP: fp, Until: m.Until}
 	u := Use{Time: b.now(), Agent: asker.Agent, Command: cmd, Context: ctx, Project: asker.Project, Root: asker.Root, Chain: caller}
 	if len(ps) > 0 {
@@ -529,6 +556,15 @@ func (b *Broker) keyUsed(m keyMeta, fp string, ps []proc) {
 	if err := b.notify.Used(act, b.activityURL(act.Tag)); err != nil {
 		b.audit.Log(r, "notify-failed", "", err.Error())
 	}
+}
+
+// keyRefused records a host-limited key that was refused on a connection bound to another host.
+func (b *Broker) keyRefused(m keyMeta, fp string, ps []proc, why string) {
+	caller := argsOf(ps)
+	asker, _ := identify(ps)
+	r := &Request{RequestIn: RequestIn{Kind: KindSSH, Refs: []string{m.Ref}, Reason: short(keyUseCommand(caller), 160)},
+		ID: "use", Caller: caller, Asker: asker}
+	b.audit.Log(r, "key-refused", KeyApproval, why)
 }
 
 // upstreamUsed records a signature with a 1Password ssh key that went through opgate's agent (the owner approved

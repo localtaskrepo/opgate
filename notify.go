@@ -12,7 +12,11 @@ import (
 func summary(r *Request) string {
 	switch r.Kind {
 	case KindSSH:
-		return fmt.Sprintf("%s for %s", friendlyItem(firstRef(r)), human(r.TTL))
+		s := fmt.Sprintf("%s for %s", friendlyItem(firstRef(r)), human(r.TTL))
+		if r.host != nil {
+			s += ", only " + r.host.Label()
+		}
+		return s
 	case KindEnroll:
 		return "register passkey " + r.Name
 	case KindRestore:

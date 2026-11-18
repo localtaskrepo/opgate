@@ -114,6 +114,7 @@ details[open] summary .chev { transform: rotate(180deg); }
 .ref { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; }
 .ref .item { font-weight: 600; overflow-wrap: anywhere; }
 .ref .field { color: var(--muted); font-family: var(--mono); font-size: 12.5px; white-space: nowrap; }
+.ref .field.fp { white-space: normal; overflow-wrap: anywhere; } /* host key fingerprints: ~70 characters */
 .chain { margin: 0; padding: 0; list-style: none; }
 .chain li { position: relative; padding: 0 0 10px 18px; }
 .chain li::before { content: ""; position: absolute; left: 4px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }

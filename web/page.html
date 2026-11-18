@@ -58,6 +58,7 @@
         {{if .Agent}}<span class="chip">{{template "i-agent"}}<b>{{.Agent}}</b></span>{{end}}
         {{if .Script}}<span class="chip">{{template "i-file"}}<span class="mono">{{.Script}}</span></span>{{end}}
         {{if .Folder}}<span class="chip">{{template "i-folder"}}<span class="mono">{{.Folder}}</span></span>{{end}}
+        {{if .Host}}<span class="chip">{{template "i-key"}}<span>only <b>{{.Host}}</b></span></span>{{end}}
       </div>
       {{if .Command}}<div class="cmd" id="cmd"><div class="text" data-cmd>{{.Command}}</div></div><p class="hint">The command the agent ran<span class="more"> · tap to expand</span></p>{{end}}
     </div>
@@ -69,6 +70,8 @@
             {{range .Refs}}<div class="ref"><span class="item">{{.Item}}</span><span class="field">{{.Field}}</span></div>{{end}}
             {{if .TTL}}<div class="ref"><span class="item" style="font-weight:400;color:var(--muted)">Loaded for</span><span class="field">{{.TTL}}</span></div>{{end}}
           </div>
+          {{if .Host}}<div class="fact"><div class="k">Only for host</div><div class="ref"><span class="item">{{.Host}}</span></div>
+            {{range .HostKeys}}<div class="ref"><span class="field fp">{{.}}</span></div>{{end}}</div>{{end}}
           {{if .Runs}}<div class="fact"><div class="k">Gets the secrets</div><pre class="code" data-cmd>{{.Runs}}</pre></div>{{end}}
           <div class="fact"><div class="k">Expires</div>{{.ExpiresClock}} if nobody decides</div>
           <div class="fact"><div class="k">Process chain (command lines as the processes report them)</div>

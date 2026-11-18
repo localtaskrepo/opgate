@@ -28,8 +28,11 @@ type Agent struct {
 	meta     map[string]*keyMeta // fingerprint -> where it came from
 
 	// OnUse is called (in its own goroutine) each time one of opgate's keys signs: which key, the asking process
-	// chain (ssh and its parents), and how often this load of the key has been used.
-	OnUse func(m keyMeta, fp string, ps []proc)
+	// chain (ssh and its parents), how often this load of the key has been used, and whether the connection was
+	// bound to a host (session-bind).
+	OnUse func(m keyMeta, fp string, ps []proc, bound bool)
+	// OnRefuse is called when a host-limited key was refused on a connection bound to another host.
+	OnRefuse func(m keyMeta, fp string, ps []proc, why string)
 	// OnUpstream is called when one of the 1Password agent's keys signed through opgate's agent (approved in
 	// 1Password): the key's comment and the asking process chain.
 	OnUpstream func(comment string, ps []proc)
@@ -38,7 +41,8 @@ type Agent struct {
 type keyMeta struct {
 	Ref    string
 	Loaded time.Time
-	Until  time.Time // zero: no lifetime (autoloaded)
+	Until  time.Time  // zero: no lifetime (autoloaded)
+	Host   *hostLimit // nil: signs for any host
 	Uses   int
 }
 
@@ -48,8 +52,9 @@ func newAgent(upstream string) *Agent {
 	return &Agent{own: agent.NewKeyring(), upstream: upstream, meta: map[string]*keyMeta{}}
 }
 
-// AddKey parses a private key (OpenSSH or PKCS#8) and loads it; ttl 0 keeps it until opgate stops.
-func (a *Agent) AddKey(pem, ref string, ttl time.Duration) error {
+// AddKey parses a private key (OpenSSH or PKCS#8) and loads it; ttl 0 keeps it until opgate stops. A host limit
+// (approved keys only) lets it sign only on connections bound to that host or not bound at all.
+func (a *Agent) AddKey(pem, ref string, ttl time.Duration, host *hostLimit) error {
 	raw, err := ssh.ParseRawPrivateKey([]byte(pem))
 	if err != nil {
 		return fmt.Errorf("not a private key: %w", err)
@@ -61,11 +66,14 @@ func (a *Agent) AddKey(pem, ref string, ttl time.Duration) error {
 	fp := ssh.FingerprintSHA256(signer.PublicKey())
 	a.mu.Lock()
 	if old := a.meta[fp]; old != nil && old.Until.IsZero() && a.ownHas(fp) {
-		ttl = 0 // loaded without a lifetime already (autoloaded): an approval must not make it expire
+		ttl, host = 0, nil // loaded without a lifetime already (autoloaded): an approval must not make it expire
+	}
+	if ttl == 0 {
+		host = nil // autoloaded keys sign for any host
 	}
 	a.mu.Unlock()
 	k := agent.AddedKey{PrivateKey: raw, Comment: "opgate " + ref}
-	m := &keyMeta{Ref: ref, Loaded: time.Now()}
+	m := &keyMeta{Ref: ref, Loaded: time.Now(), Host: host}
 	if ttl > 0 {
 		k.LifetimeSecs = uint32(max(1, (ttl+time.Second-1)/time.Second)) // 0 would mean "forever"
 		m.Until = time.Now().Add(ttl)
@@ -198,13 +206,14 @@ func (a *Agent) isOwn(key ssh.PublicKey) bool {
 
 // session is one client connection. The asking process chain is looked up once, when first needed. The 1Password
 // agent is reached over one connection per session, so a session-bind (the host ssh connects to) reaches the
-// signature that follows it.
+// signature that follows it; opgate keeps the binding too, for host-limited keys (hostbind.go).
 type session struct {
 	a     *Agent
 	conn  *net.UnixConn
 	once  *sync.Once
 	procs *[]proc
 	up    *upstream
+	bind  *binding
 }
 
 type upstream struct {
@@ -214,7 +223,7 @@ type upstream struct {
 }
 
 func newSession(a *Agent, c *net.UnixConn) session {
-	return session{a: a, conn: c, once: &sync.Once{}, procs: new([]proc), up: &upstream{}}
+	return session{a: a, conn: c, once: &sync.Once{}, procs: new([]proc), up: &upstream{}, bind: &binding{}}
 }
 
 // upstream dials the 1Password agent on first use; the caller holds s.up.mu.
@@ -271,8 +280,31 @@ func (s session) used(key ssh.PublicKey) {
 	}
 	s.a.mu.Unlock()
 	if m != nil && s.a.OnUse != nil {
-		go s.a.OnUse(snap, fp, s.callerChain())
+		go s.a.OnUse(snap, fp, s.callerChain(), s.bind.bound())
 	}
+}
+
+// hostAllows checks a host-limited key against the connection's binding; a refusal is logged and reported.
+func (s session) hostAllows(key ssh.PublicKey, data []byte) error {
+	fp := ssh.FingerprintSHA256(key)
+	s.a.mu.Lock()
+	var m keyMeta
+	if p := s.a.meta[fp]; p != nil {
+		m = *p
+	}
+	s.a.mu.Unlock()
+	if m.Host == nil {
+		return nil
+	}
+	err := s.bind.allows(m.Host, data)
+	if err != nil {
+		log.Printf("agent: refused %s: %v", fp, err)
+		if s.a.OnRefuse != nil {
+			go s.a.OnRefuse(m, fp, s.callerChain(), err.Error())
+		}
+		return fmt.Errorf("opgate agent: %w", err)
+	}
+	return nil
 }
 
 func (s session) List() ([]*agent.Key, error) {
@@ -299,6 +331,9 @@ func (s session) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Signa
 		own, ok := s.a.own.(agent.ExtendedAgent)
 		if !ok {
 			return nil, errors.New("opgate agent: the keyring can't sign with flags")
+		}
+		if err := s.hostAllows(key, data); err != nil {
+			return nil, err
 		}
 		sig, err := own.SignWithFlags(key, data, flags)
 		if err == nil {
@@ -338,19 +373,36 @@ func (s session) Lock([]byte) error              { return errReadOnly }
 func (s session) Unlock([]byte) error            { return errReadOnly }
 func (s session) Signers() ([]ssh.Signer, error) { return nil, errReadOnly }
 
-// Extension passes extensions (session-bind@openssh.com) on to the 1Password agent over the session's connection,
-// so the binding applies to the signature that follows (1Password shows the host in its prompt).
+// Extension records session-bind@openssh.com (the host ssh connects to, for host-limited keys) and passes
+// extensions on to the 1Password agent over the session's connection for the owner's sessions, so the binding
+// applies to the signature that follows (1Password shows the host in its prompt).
 func (s session) Extension(t string, contents []byte) ([]byte, error) {
+	if t == sessionBindExt {
+		if err := s.bind.bind(contents); err != nil {
+			log.Printf("agent: %v", err)
+			return nil, err
+		}
+	}
 	if s.fromAgent() {
+		if t == sessionBindExt {
+			return nil, nil
+		}
 		return nil, agent.ErrExtensionUnsupported
 	}
 	s.up.mu.Lock()
 	defer s.up.mu.Unlock()
 	up, err := s.upstreamLocked()
 	if err != nil {
+		if t == sessionBindExt {
+			return nil, nil // bound here
+		}
 		return nil, agent.ErrExtensionUnsupported
 	}
-	return up.Extension(t, contents)
+	res, err := up.Extension(t, contents)
+	if t == sessionBindExt && err != nil {
+		return nil, nil // bound here; the 1Password agent may not take it
+	}
+	return res, err
 }
 
 // Serve listens on path (0600) until the listener fails.

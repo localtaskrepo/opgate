@@ -75,7 +75,7 @@ func TestRoutesAndKeyUsesInHistory(t *testing.T) {
 	recordRoute(cfg, RouteOpAway, nil, "op item get")
 	recordRoute(cfg, "made-up", nil, "should be ignored")
 	e.b.keyUsed(keyMeta{Ref: "op://Agents/opgate build key/private key", Loaded: time.Now()}, "SHA256:m",
-		procsFromArgs([]string{"/usr/bin/ssh nas true", "-zsh"}))
+		procsFromArgs([]string{"/usr/bin/ssh nas true", "-zsh"}), false)
 	e.b.upstreamUsed("owner@example SSH", procsFromArgs([]string{"/usr/bin/ssh tablet uptime", "-zsh"}))
 
 	var routed []string

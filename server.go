@@ -398,7 +398,9 @@ type pageData struct {
 	Project, Icon              string
 	Reason, Runs               string // the agent's words; the command `opgate run` appended to them
 	Command, TTL, ExpiresClock string
-	ExpiresAt                  int64 // unix ms, for the countdown
+	Host                       string   // ssh --host: "router (10.0.0.1)"
+	HostKeys                   []string // its keys' fingerprints
+	ExpiresAt                  int64    // unix ms, for the countdown
 	Durations                  []durOpt
 	Refs                       []refView
 	Chain                      []string
@@ -429,6 +431,9 @@ func (b *Broker) renderPage(w http.ResponseWriter, t *template.Template, r *Requ
 		d.Chain = slices.Clone(r.Caller)
 		if r.Kind == KindSSH {
 			d.TTL = human(r.TTL)
+		}
+		if r.host != nil {
+			d.Host, d.HostKeys = r.host.Label(), r.host.Fingerprints()
 		}
 		d.Durations = durationOptions(r)
 		d.ExpiresAt = r.Expires.UnixMilli()
@@ -478,7 +483,7 @@ func (b *Broker) autoload(ctx context.Context) {
 		}
 		key, err := b.store.Resolve(ctx, ref)
 		if err == nil {
-			err = b.keys.AddKey(key, ref, 0)
+			err = b.keys.AddKey(key, ref, 0, nil)
 		}
 		if err != nil {
 			log.Printf("autoload %s: %v", ref, err)
@@ -517,6 +522,7 @@ func serve() error {
 	b.kcSnapshot = kcStore.snapshot
 	b.passkeyCache = time.Minute
 	keys.OnUse = b.keyUsed
+	keys.OnRefuse = b.keyRefused
 	keys.OnUpstream = b.upstreamUsed
 	go func() {
 		// the keychain or 1Password may not be reachable right after login: retry until a key is loaded

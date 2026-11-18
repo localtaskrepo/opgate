@@ -9,8 +9,8 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
 
 - **Asking.** An agent runs `opgate read --reason "…" op://<vault>/<item>/<field>` (values on stdout),
   `opgate run --reason "…" --env VAR=op://… -- cmd args` (values in cmd's environment) or
-  `opgate ssh-add --reason "…" [--ttl 1h] op://…/private key` (the key in opgate's ssh agent for 1 min to 4 h,
-  default 15 min). A request without a reason (`--reason` or `$OPGATE_REASON`), or for a vault or item that doesn't exist, is refused
+  `opgate ssh-add --reason "…" [--ttl 1h] [--host router] op://…/private key` (the key in opgate's ssh agent for
+  1 min to 4 h, default 15 min; with `--host`, only for that host, see Host limits below). A request without a reason (`--reason` or `$OPGATE_REASON`), or for a vault or item that doesn't exist, is refused
   before anyone is asked. The call blocks until the owner decides, at most 10 minutes. `opgate guide` prints the
   instructions for agents.
 - **Approving.** The owner gets a push with what, why and who asked (the asking process chain, read from the
@@ -25,6 +25,14 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   owner's own sessions; recognised agents only get opgate's keys (an agent opgate doesn't recognise counts as the
   owner's session, see [SECURITY.md](SECURITY.md)). Keys listed in the control item's `autoload` field load at
   start without approval (for example a key for git signing, `ssh-sign` is the `gpg.ssh.program` for it).
+- **Host limits.** `ssh-add --host <name>` resolves the host like ssh (`ssh -G`: alias, `HostKeyAlias`, port) and
+  takes its keys from known_hosts; a host that isn't there is refused before anyone is asked. The push and the page
+  show the host and its key fingerprints. ssh (OpenSSH 8.9+) tells the agent which host key each connection
+  belongs to (`session-bind@openssh.com`, signed by the host); the approved key then signs only a login on a
+  connection bound to one of those keys, not on one bound to another host or over a forwarded agent, also not
+  on a later hop (`ssh -A hop`, then `ssh <host>` on the hop): refused, logged as `key-refused` in the audit log. A
+  connection without a binding (older clients, other ssh libraries) still signs; its use is logged as unbound.
+  Autoloaded keys have no host limit.
 - **Activity and revoking.** Every use of a grant or key updates one notice. Revoke on the notice or page ends a
   grant or unloads a key; the overview page lists open requests, live grants and loaded keys, and the history.
 - **Credential map** (optional, `opgate creds`): checks a registry of credentials (where stored, who uses them,

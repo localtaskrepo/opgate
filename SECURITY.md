@@ -64,6 +64,10 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   can be faked.
 - The audit log and history are informational: any process of the user can write to them.
 - The credential registry (`opgate creds`) is a report only; it never feeds approvals.
+- A host limit (`ssh-add --host`) holds only on connections ssh binds to a host (`session-bind@openssh.com`): a
+  client that doesn't send the binding still gets signatures (logged as unbound), and the host's keys are only as
+  right as known_hosts, which agents can edit. It stops a key approved for one host from being used for another by
+  mistake, not by a process that means to.
 - **The approval page has no login for reading.** Anyone who reaches it sees pending requests (reasons, command
   lines, folders, item names) and the history, and can deny requests and revoke grants and keys; only approving and
   the unlocked details need a passkey. Behind a reverse proxy every visitor has the proxy's address. Keep the page
