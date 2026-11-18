@@ -21,12 +21,14 @@ import (
 	"time"
 )
 
-const version = "0.25.0"
+const version = "0.26.0"
 
 const usage = `opgate: phone-approved 1Password access for agents
 
   opgate read  --reason TEXT REF...             print the values (one per line) after approval
   opgate run   --reason TEXT --env VAR=REF... -- CMD [ARGS]   run CMD with the values in its environment
+  opgate run   --proxy --host HOST... [--header NAME...] --reason TEXT --env VAR=REF... -- CMD [ARGS]
+                                                CMD gets placeholders; opgate adds the values to requests to HOST
   opgate ssh-add --reason TEXT [--ttl 15m] [--host NAME] REF
                                                 load an ssh key into opgate's agent for a while (only for NAME)
   opgate mode [auto|phone|touchid]              show or set how secrets are fetched (also for "op read/run")
@@ -68,10 +70,13 @@ func main() {
 	reason := fs.String("reason", os.Getenv("OPGATE_REASON"), "what for and why")
 	ttl := fs.Duration("ttl", 0, "ssh-add: how long the key should stay loaded (default 15m; the owner can change it)")
 	name := fs.String("name", "phone", "enroll: passkey name")
-	host := fs.String("host", "", "ssh-add: the only host the key may sign for (ssh config name; its keys from known_hosts)")
 	fresh := fs.Bool("fresh", false, "keychain-check: from a new process, without waiting for a prompt")
-	var envs envFlags
+	proxied := fs.Bool("proxy", false, "run: keep the values in opgate and add them to requests to --host (proxy.go)")
+	var envs, hosts, headers envFlags
 	fs.Var(&envs, "env", "run: VAR=op://... (repeatable)")
+	fs.Var(&hosts, "host", "ssh-add: the only host the key may sign for (ssh config name; its keys from known_hosts); "+
+		"run --proxy: a host the values may go to (repeatable; *.example.com for subdomains)")
+	fs.Var(&headers, "header", "run --proxy: a request header the value goes in (repeatable; default Authorization)")
 	_ = fs.Parse(args) // ExitOnError: a bad flag exits inside Parse
 	cwd, _ := os.Getwd()
 
@@ -112,13 +117,24 @@ func main() {
 			}
 		}
 	case "run":
+		if !*proxied && (len(hosts) > 0 || len(headers) > 0) {
+			err = errors.New("--host and --header need --proxy")
+			break
+		}
+		if *proxied {
+			var code int
+			if code, err = runProxied(envs, &ProxySpec{Hosts: hosts, Headers: headers}, fs.Args(), *reason, cwd); err == nil {
+				os.Exit(code)
+			}
+			break
+		}
 		err = run(envs, fs.Args(), *reason, cwd)
 	case "ssh-add":
-		if fs.NArg() != 1 {
+		if fs.NArg() != 1 || len(hosts) > 1 {
 			err = errors.New("usage: opgate ssh-add [--ttl 1h] [--host NAME] --reason TEXT op://<vault>/<item>/<field>")
 			break
 		}
-		if _, err = request(RequestIn{Kind: KindSSH, Refs: fs.Args(), TTL: *ttl, Host: *host, Reason: *reason, Cwd: cwd}, ""); err == nil {
+		if _, err = request(RequestIn{Kind: KindSSH, Refs: fs.Args(), TTL: *ttl, Host: strings.Join(hosts, ""), Reason: *reason, Cwd: cwd}, ""); err == nil {
 			fmt.Fprintf(os.Stderr, "opgate: %s loaded (opgate status shows until when)\n", friendlyItem(fs.Arg(0)))
 		}
 	case "enroll":
@@ -187,6 +203,11 @@ func request(in RequestIn, note string) (*Result, error) {
 		return nil, err
 	}
 	defer c.Close()
+	return requestOn(c, in, note)
+}
+
+// requestOn is request on an open connection (run --proxy keeps it open while the command runs).
+func requestOn(c net.Conn, in RequestIn, note string) (*Result, error) {
 	b, _ := json.Marshal(in)
 	if _, err := c.Write(append(b, '\n')); err != nil {
 		return nil, err

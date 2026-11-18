@@ -37,6 +37,7 @@ type fakeStore struct {
 	v       map[string]string
 	unknown map[string]bool                 // items Check refuses
 	check   func(ctx context.Context) error // Check's answer for the other items (nil: they are there)
+	resolve func()                          // called before each Resolve (nil: nothing)
 }
 
 func (f *fakeStore) Check(ctx context.Context, ref string) error {
@@ -53,6 +54,9 @@ func (f *fakeStore) Check(ctx context.Context, ref string) error {
 }
 
 func (f *fakeStore) Resolve(_ context.Context, ref string) (string, error) {
+	if f.resolve != nil {
+		f.resolve()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	v, ok := f.v[ref]

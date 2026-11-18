@@ -37,6 +37,7 @@ type RequestIn struct {
 	Name   string        `json:"name,omitempty"`  // enroll: passkey name
 	Route  string        `json:"route,omitempty"` // record: how the client got the values (record.go)
 	Host   string        `json:"host,omitempty"`  // ssh: the only host the key may sign for (hostbind.go)
+	Proxy  *ProxySpec    `json:"proxy,omitempty"` // secrets: keep the values in opgate, add them on the way out (proxy.go)
 }
 
 // Request is a pending or decided request. Caller is filled in by the server (peer process chain), not the client.
@@ -68,6 +69,7 @@ type Result struct {
 	Error   string            `json:"error,omitempty"`
 	Secrets map[string]string `json:"secrets,omitempty"`
 	Payload json.RawMessage   `json:"payload,omitempty"` // enroll: the credential
+	Proxy   *ProxyGrant       `json:"proxy,omitempty"`   // a proxied request: placeholders instead of Secrets
 	By      string            `json:"-"`                 // approving passkey
 	Grant   time.Duration     `json:"-"`
 	TTL     time.Duration     `json:"-"` // ssh: the duration the owner picked (0: the agent's)
@@ -120,6 +122,7 @@ type Broker struct {
 	push   *notifyRouter // web push devices and settings (nil in tests that don't need them)
 	keys   *Agent
 	hosts  func(name string) (*hostLimit, error) // --host's keys (serve: sshHostKeys)
+	proxy  proxyHub                              // run --proxy sessions (proxy.go)
 	wa     *webauthn.WebAuthn
 	audit  *Audit
 	now    func() time.Time
@@ -180,10 +183,18 @@ func (b *Broker) validate(in *RequestIn) error {
 	if in.Kind != KindSSH && in.Host != "" {
 		return errors.New("--host is for ssh-add only")
 	}
+	if in.Kind != KindSecrets {
+		in.Proxy = nil
+	}
 	switch in.Kind {
 	case KindSecrets:
 		if len(in.Refs) == 0 || len(in.Refs) > 8 {
 			return errors.New("ask for 1 to 8 references")
+		}
+		if in.Proxy != nil {
+			if err := in.Proxy.check(); err != nil {
+				return err
+			}
 		}
 	case KindSSH:
 		if len(in.Refs) != 1 {
@@ -267,7 +278,11 @@ func (b *Broker) checkRefs(in RequestIn) error {
 func grantKey(r *Request) string {
 	refs := slices.Clone(r.Refs)
 	slices.Sort(refs)
-	return r.Kind + "|" + strings.Join(refs, ",") + "|" + r.ident
+	k := r.Kind + "|" + strings.Join(refs, ",") + "|" + r.ident
+	if r.Proxy != nil { // a proxied approval never covers a plain one (or other hosts)
+		k += "|proxy:" + r.Proxy.key()
+	}
+	return k
 }
 
 // challenge binds the passkey assertion to exactly this request.
@@ -278,7 +293,8 @@ func challengeFor(r *Request) []byte {
 		ID, Kind, Reason, Host string
 		Refs, Caller           []string
 		TTL                    time.Duration
-	}{r.ID, r.Kind, r.Reason, r.Host, r.Refs, r.Caller, r.TTL})
+		Proxy                  *ProxySpec
+	}{r.ID, r.Kind, r.Reason, r.Host, r.Refs, r.Caller, r.TTL, r.Proxy})
 	h.Write([]byte(randomID(16)))
 	return h.Sum(nil)
 }
@@ -461,6 +477,14 @@ func (b *Broker) finish(r *Request, res Result) {
 				}
 				res.Secrets[ref] = v
 			}
+			if res.Status == "approved" && r.Proxy != nil { // the values stay here; the client gets placeholders
+				g, err := b.startProxy(r, res.Secrets)
+				if err != nil {
+					res = Result{Status: "error", Error: fmt.Sprintf("starting the proxy: %v", err)}
+					break
+				}
+				res.Secrets, res.Proxy = nil, g
+			}
 		case KindRestore:
 			b.mu.Lock()
 			delete(b.revokedRefs, r.Refs[0])
@@ -506,7 +530,15 @@ func (b *Broker) Wait(ctx context.Context, r *Request) Result {
 		defer r.mu.Unlock()
 		return r.result
 	case <-ctx.Done():
-		b.decide(r, Result{Status: "error", Error: "client went away"})
+		if !b.decide(r, Result{Status: "error", Error: "client went away"}) {
+			<-r.done // decided already and still finishing: a proxy it starts has nobody to serve
+			r.mu.Lock()
+			g := r.result.Proxy
+			r.mu.Unlock()
+			if g != nil {
+				b.stopProxy(g.token, "the client went away")
+			}
+		}
 		return Result{Status: "error", Error: "client went away"}
 	}
 }

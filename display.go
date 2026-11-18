@@ -123,7 +123,11 @@ func pageTitle(r *Request) string {
 			items = append(items, it)
 		}
 	}
-	return capitalize(strings.Join(items, " + "))
+	t := capitalize(strings.Join(items, " + "))
+	if r.Proxy != nil {
+		t += " → " + strings.Join(r.Proxy.Hosts, ", ")
+	}
+	return t
 }
 
 // shortHome writes the home folder as ~.

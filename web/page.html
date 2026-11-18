@@ -72,7 +72,11 @@
           </div>
           {{if .Host}}<div class="fact"><div class="k">Only for host</div><div class="ref"><span class="item">{{.Host}}</span></div>
             {{range .HostKeys}}<div class="ref"><span class="field fp">{{.}}</span></div>{{end}}</div>{{end}}
-          {{if .Runs}}<div class="fact"><div class="k">Gets the secrets</div><pre class="code" data-cmd>{{.Runs}}</pre></div>{{end}}
+          {{if .ProxyHosts}}<div class="fact"><div class="k">Stays in opgate, added on the way to</div>
+            {{range .ProxyHosts}}<div class="ref"><span class="item mono">{{.}}</span></div>{{end}}
+            <div class="ref"><span class="item" style="font-weight:400;color:var(--muted)">In the header</span><span class="field">{{$.ProxyHeaders}}</span></div>
+          </div>{{end}}
+          {{if .Runs}}<div class="fact"><div class="k">{{if .ProxyHosts}}Gets placeholders{{else}}Gets the secrets{{end}}</div><pre class="code" data-cmd>{{.Runs}}</pre></div>{{end}}
           <div class="fact"><div class="k">Expires</div>{{.ExpiresClock}} if nobody decides</div>
           <div class="fact"><div class="k">Process chain (command lines as the processes report them)</div>
             <ol class="chain">{{range .Chain}}<li><code>{{.}}</code></li>{{end}}</ol>

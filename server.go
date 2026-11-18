@@ -104,7 +104,7 @@ func (b *Broker) handleClient(c *net.UnixConn) {
 		for _, r := range b.Pending() {
 			pend = append(pend, fmt.Sprintf("%s %s (%s)", r.ID, summary(r), r.Reason))
 		}
-		st := map[string]any{"pending": pend, "keys": b.keys.Keys(), "version": version}
+		st := map[string]any{"pending": pend, "keys": b.keys.Keys(), "proxies": b.proxyStatus(), "version": version}
 		if item, since, ok := kcWait.waiting(); ok {
 			st["keychain"] = waitErr(item, since).Error()
 		} else if err := kcLocked.locked(); err != nil {
@@ -134,6 +134,10 @@ func (b *Broker) handleClient(c *net.UnixConn) {
 	}()
 	res := b.Wait(ctx, r)
 	send(clientMsg{Event: "result", ID: r.ID, Result: &res})
+	if res.Proxy != nil { // the proxied command runs while the client stays connected
+		<-ctx.Done()
+		b.stopProxy(res.Proxy.token, "the command ended")
+	}
 }
 
 // --- approval page ---
@@ -403,6 +407,8 @@ type pageData struct {
 	ExpiresAt                  int64    // unix ms, for the countdown
 	Durations                  []durOpt
 	Refs                       []refView
+	ProxyHosts                 []string // run --proxy: the only hosts the values go to
+	ProxyHeaders               string   // and the headers they go in
 	Chain                      []string
 }
 
@@ -425,6 +431,9 @@ func (b *Broker) renderPage(w http.ResponseWriter, t *template.Template, r *Requ
 		d.Grantable = r.Kind == KindSecrets
 		d.Folder = shortHome(r.Cwd)
 		d.Refs = groupRefs(r.Refs, true)
+		if r.Proxy != nil {
+			d.ProxyHosts, d.ProxyHeaders = r.Proxy.Hosts, strings.Join(r.Proxy.Headers, ", ")
+		}
 		if r.Kind == KindHandover {
 			d.Refs = []refView{{Item: "opgate's keychain store", Field: "service account token, push key, settings"}}
 		}

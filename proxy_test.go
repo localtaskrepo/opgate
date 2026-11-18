@@ -1,0 +1,296 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const proxySecret = "sk-real-value-123"
+
+var proxyRef = "op://Agents/Anthropic/credential"
+
+// echoUpstream is a TLS server for api.example.test and example.com that echoes the auth headers it gets.
+func echoUpstream(t *testing.T) (*httptest.Server, *x509.CertPool) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "upstream"},
+		DNSNames: []string{"api.example.test", "example.com"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, _ := x509.ParseCertificate(der)
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("host=" + r.Host + " x-api-key=" + r.Header.Get("X-Api-Key") + " x-other=" + r.Header.Get("X-Other") + "\n"))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv, pool
+}
+
+// proxyEnvTest is a broker whose proxies reach upstream for every host, with its request socket served.
+func proxyEnvTest(t *testing.T) (*env, string, *httptest.Server, *x509.CertPool) {
+	e := newEnv(t)
+	e.store.set(proxyRef, proxySecret)
+	e.b.audit = &Audit{path: filepath.Join(t.TempDir(), "audit.jsonl")}
+	srv, pool := echoUpstream(t)
+	addr := srv.Listener.Addr().String()
+	e.b.proxy.dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	e.b.proxy.roots = pool
+	sock := filepath.Join(os.TempDir(), "opgate-proxy-"+randomID(4)+".sock") // short: unix socket paths are limited
+	t.Cleanup(func() { os.Remove(sock) })
+	go e.b.serveSocket(sock)
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return e, sock, srv, pool
+}
+
+// approveWhenAsked approves the next pending request without a passkey (the passkey path has its own tests).
+func approveWhenAsked(t *testing.T, b *Broker) {
+	go func() {
+		for i := 0; i < 500; i++ {
+			if p := b.Pending(); len(p) > 0 {
+				b.decide(p[0], Result{Status: "approved", By: "test"})
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+}
+
+func TestProxyRunKeepsValueOutOfCommand(t *testing.T) {
+	e, sock, _, _ := proxyEnvTest(t)
+	dir := t.TempDir()
+	t.Setenv("OUT", dir)
+	approveWhenAsked(t, e.b)
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	script := `env > "$OUT/env"
+curl -sS --fail -H "x-api-key: $KEY" -H "X-Other: $KEY" https://api.example.test/v1/messages > "$OUT/matched"`
+	vars, refs, _ := parseEnvRefs([]string{"KEY=" + proxyRef})
+	code, err := runProxiedOn(c, vars, refs, &ProxySpec{Hosts: []string{"api.example.test"}, Headers: []string{"x-api-key"}},
+		"/bin/sh", []string{"sh", "-c", script}, "call the API through the proxy", dir)
+	if err != nil || code != 0 {
+		t.Fatalf("run: code %d, %v", code, err)
+	}
+	envDump, _ := os.ReadFile(filepath.Join(dir, "env"))
+	if strings.Contains(string(envDump), proxySecret) {
+		t.Fatal("the command's environment holds the value")
+	}
+	if !strings.Contains(string(envDump), "KEY=opgate-placeholder-") || !strings.Contains(string(envDump), "HTTPS_PROXY=http://opgate:") {
+		t.Fatalf("no placeholder or proxy in the environment:\n%s", envDump)
+	}
+	got, _ := os.ReadFile(filepath.Join(dir, "matched"))
+	if !strings.Contains(string(got), "x-api-key="+proxySecret+" ") {
+		t.Fatalf("the approved header didn't get the value: %q", got)
+	}
+	if !strings.Contains(string(got), "host=api.example.test x-api-key") || !strings.Contains(string(got), "x-other=opgate-placeholder-") {
+		t.Fatalf("another header got the value, or the host changed: %q", got)
+	}
+	audit, _ := os.ReadFile(e.b.audit.path)
+	if !strings.Contains(string(audit), `"event":"proxied"`) || !strings.Contains(string(audit), "https://api.example.test/v1/messages (X-Api-Key)") {
+		t.Fatalf("injected request not in the audit log:\n%s", audit)
+	}
+	if strings.Contains(string(audit), proxySecret) {
+		t.Fatal("the audit log holds the value")
+	}
+	c.Close()
+	for i := 0; i < 100 && len(e.b.proxyStatus()) > 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s := e.b.proxyStatus(); len(s) > 0 {
+		t.Fatalf("proxy still open after the command ended: %v", s)
+	}
+}
+
+// startSession approves a proxied request directly and returns its grant.
+func startSession(t *testing.T, e *env, spec ProxySpec) *ProxyGrant {
+	r := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}, Reason: "call the API through the proxy", Proxy: &spec})
+	e.b.decide(r, Result{Status: "approved", By: "test"})
+	res := e.b.Wait(context.Background(), r)
+	if res.Status != "approved" || res.Proxy == nil || len(res.Secrets) != 0 {
+		t.Fatalf("result %+v", res)
+	}
+	t.Cleanup(func() { e.b.stopProxy(res.Proxy.token, "test over") })
+	return res.Proxy
+}
+
+// The client hangs up while opgate still reads the values: the proxy started for it closes again.
+func TestProxyClosesWhenClientLeavesDuringResolve(t *testing.T) {
+	e := newEnv(t)
+	e.store.set(proxyRef, proxySecret)
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.store.resolve = func() { close(entered); <-release }
+	r := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}, Reason: "call the API through the proxy",
+		Proxy: &ProxySpec{Hosts: []string{"api.example.test"}}})
+	decided := make(chan struct{})
+	go func() { e.b.decide(r, Result{Status: "approved", By: "test"}); close(decided) }()
+	<-entered
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the client went away
+	waited := make(chan Result)
+	go func() { waited <- e.b.Wait(ctx, r) }()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	if res := <-waited; res.Proxy != nil {
+		t.Fatalf("a client that left got a proxy: %+v", res)
+	}
+	<-decided
+	if s := e.b.proxyStatus(); len(s) > 0 {
+		t.Fatalf("proxy open for a client that left: %v", s)
+	}
+}
+
+func proxyClient(g *ProxyGrant, roots *x509.CertPool) *http.Client {
+	u, _ := url.Parse(g.URL)
+	return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u),
+		TLSClientConfig: &tls.Config{RootCAs: roots}}}
+}
+
+func get(t *testing.T, c *http.Client, u, key string) string {
+	req, _ := http.NewRequest("GET", u, nil)
+	req.Header.Set("X-Api-Key", key)
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var b strings.Builder
+	buf := make([]byte, 4096)
+	n, _ := resp.Body.Read(buf)
+	b.Write(buf[:n])
+	return b.String()
+}
+
+func TestProxyOtherHostsOnlySeePlaceholder(t *testing.T) {
+	e, _, _, pool := proxyEnvTest(t)
+	g := startSession(t, e, ProxySpec{Hosts: []string{"api.example.test"}, Headers: []string{"x-api-key"}})
+	ph := g.Placeholders[proxyRef]
+	// example.com isn't approved: a plain tunnel, so the client sees upstream's own certificate and the placeholder
+	if got := get(t, proxyClient(g, pool), "https://example.com/", ph); !strings.Contains(got, "x-api-key="+ph) {
+		t.Fatalf("unapproved host got %q", got)
+	}
+	// the approved host through the run's CA gets the value
+	ca := x509.NewCertPool()
+	ca.AppendCertsFromPEM([]byte(g.CA))
+	if got := get(t, proxyClient(g, ca), "https://api.example.test/", ph); !strings.Contains(got, "x-api-key="+proxySecret) {
+		t.Fatalf("approved host got %q", got)
+	}
+}
+
+// A connection opened before the proxy closed gets no value afterwards (keep-alive, a child that outlives the command).
+func TestProxyStopEndsOpenConnections(t *testing.T) {
+	e, _, _, _ := proxyEnvTest(t)
+	g := startSession(t, e, ProxySpec{Hosts: []string{"api.example.test"}, Headers: []string{"x-api-key"}})
+	ca := x509.NewCertPool()
+	ca.AppendCertsFromPEM([]byte(g.CA))
+	c := proxyClient(g, ca)
+	ph := g.Placeholders[proxyRef]
+	if got := get(t, c, "https://api.example.test/", ph); !strings.Contains(got, "x-api-key="+proxySecret) {
+		t.Fatalf("approved host got %q", got)
+	}
+	e.b.stopProxy(g.token, "the command ended")
+	req, _ := http.NewRequest("GET", "https://api.example.test/", nil)
+	req.Header.Set("X-Api-Key", ph)
+	resp, err := c.Do(req)
+	if err != nil {
+		return // the connection is gone: nothing was sent
+	}
+	defer resp.Body.Close()
+	buf := make([]byte, 4096)
+	n, _ := resp.Body.Read(buf)
+	if strings.Contains(string(buf[:n]), proxySecret) {
+		t.Fatalf("an open connection still got the value after the proxy closed: %q", buf[:n])
+	}
+}
+
+func TestProxyRefusesWithoutToken(t *testing.T) {
+	e, _, _, _ := proxyEnvTest(t)
+	g := startSession(t, e, ProxySpec{Hosts: []string{"api.example.test"}})
+	u, _ := url.Parse(g.URL)
+	u.User = url.UserPassword("opgate", "wrong")
+	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
+	resp, err := c.Get("https://api.example.test/")
+	if err == nil {
+		resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "Proxy Authentication Required") {
+		t.Fatalf("wrong token: %v", err)
+	}
+}
+
+func TestProxyCAOnlySignsApprovedHosts(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	ca, _, err := proxyCA(key, []string{"api.example.test", "*.example.org"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &proxySession{b: &Broker{now: time.Now}, key: key, ca: ca, leaves: map[string]*tls.Certificate{}}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	for host, ok := range map[string]bool{"api.example.test": true, "x.example.org": true, "evil.example": false, "example.test": false} {
+		c, err := s.leaf(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, _ := x509.ParseCertificate(c.Certificate[0])
+		_, err = leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: roots})
+		if (err == nil) != ok {
+			t.Errorf("%s: verify error %v, want ok=%v", host, err, ok)
+		}
+	}
+}
+
+func TestProxySpecAndGrants(t *testing.T) {
+	for _, bad := range []ProxySpec{{}, {Hosts: []string{"api.example.com:443"}}, {Hosts: []string{"*"}},
+		{Hosts: []string{"localhost"}}, {Hosts: []string{"api.example.com"}, Headers: []string{"Host"}},
+		{Hosts: []string{"api.example.com"}, Headers: []string{"bad header"}}} {
+		if err := bad.check(); err == nil {
+			t.Errorf("%+v accepted", bad)
+		}
+	}
+	p := ProxySpec{Hosts: []string{"API.Example.com", "api.example.com"}}
+	if err := p.check(); err != nil || p.key() != "api.example.com;Authorization" {
+		t.Fatalf("normalised %+v, %v", p, err)
+	}
+	if !p.matches("api.example.com.") || p.matches("xapi.example.com") {
+		t.Fatal("host matching")
+	}
+	w := ProxySpec{Hosts: []string{"*.example.com"}}
+	if w.check() != nil || !w.matches("a.b.example.com") || w.matches("example.com") {
+		t.Fatal("wildcard matching")
+	}
+	plain := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}}}
+	proxied := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}, Proxy: &p}}
+	if grantKey(plain) == grantKey(proxied) {
+		t.Fatal("a proxied approval's grant would release the plain value")
+	}
+}

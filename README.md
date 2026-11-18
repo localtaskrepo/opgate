@@ -21,6 +21,18 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   `/opt/homebrew/bin/op`.
 - **Modes** (`opgate mode`): `auto` (default) tries 1Password's own Touch ID prompt when someone is at the Mac (the phone
   if it isn't answered in `op_timeout`) and the phone straight away when nobody is; `phone`; `touchid` (1Password only).
+- **Keys that never reach the agent** (`opgate run --proxy --host api.example.com [--header x-api-key] --env
+  VAR=op://… -- cmd`): the value stays in opgate. cmd gets a placeholder in `VAR`, `HTTPS_PROXY` pointing at a
+  listener of its own (127.0.0.1, a random port and token) and a trust bundle (`SSL_CERT_FILE`, `CURL_CA_BUNDLE`,
+  `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`; the system roots plus the run's CA). For the approved hosts the
+  listener terminates TLS with that CA, replaces the placeholder in the approved headers (default `Authorization`;
+  only headers, never the URL or body) and sends the request on to the host the command connected to; every such
+  request is in the audit log (`proxied`). Other hosts get a plain tunnel and only ever see the placeholder; plain
+  HTTP is refused. The CA is made per run, is name-constrained to the approved hosts and its key is only in
+  opgate's memory; the listener closes when cmd exits (at the latest after 4 h). The approval page and push show
+  the hosts, and a "same again" grant covers only the same hosts and headers. Always asks on the phone (1Password's
+  prompt would hand the value to the client). Doesn't work for tools that ignore those variables (Go-built CLIs
+  on macOS, which use the system keychain's trust) or pin certificates; HTTP/1.1 between cmd and opgate.
 - **ssh agent** at `~/.ssh/opgate-agent.sock`: opgate's keys first, then the 1Password agent's keys for the
   owner's own sessions; recognised agents only get opgate's keys (an agent opgate doesn't recognise counts as the
   owner's session, see [SECURITY.md](SECURITY.md)). Keys listed in the control item's `autoload` field load at

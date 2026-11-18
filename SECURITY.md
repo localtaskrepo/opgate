@@ -52,6 +52,8 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 - **Autoloaded ssh keys** (the control item's `autoload`) sign for any process of the user, agents included, without
   asking. Every use is in the audit log and in a daily notice. List only keys whose use you accept unattended (for
   example git signing).
+- **Proxied requests** (`run --proxy`): once approved, every HTTPS request the command sends to an approved host
+  gets the value, without asking again, until the command exits (at most 4 h). Each is in the audit log.
 - **"Same again"** grants, for the time the owner picked, cover the same references from the same script (path and
   content hash) and subcommand, or the same full command, in the same folder and agent session. Each reuse updates a
   notice.
@@ -59,7 +61,13 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 
 ## Known limits
 
-- A secret, once delivered, is the agent's: opgate can revoke a grant or unload a key, not take a value back.
+- A secret, once delivered, is the agent's: opgate can revoke a grant or unload a key, not take a value back. With
+  `opgate run --proxy` the value isn't delivered: the command holds a placeholder, and opgate adds the value only
+  to HTTPS requests to the approved hosts, in the approved headers. The command can still use the key against
+  those hosts while it runs (anything the API allows; when it exits, or after 4 h, opgate closes the proxy and its
+  open connections and forgets the value), and a host that echoes request headers back would show it
+  the value. The proxy's token is in the command's environment, readable by any process of the user, like the
+  rest of that environment.
 - Who asked comes from the kernel (executable paths, start times, working folders); command lines are shown but
   can be faked.
 - The audit log and history are informational: any process of the user can write to them.

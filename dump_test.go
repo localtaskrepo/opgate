@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// TestDumpPage writes a rendered approval page to $OPGATE_DUMP (manual visual check; skipped otherwise).
+// TestDumpPage writes rendered approval pages (ssh, secrets, proxied secrets) with the stylesheet inlined to
+// $OPGATE_DUMP (manual visual check; skipped otherwise).
 func TestDumpPage(t *testing.T) {
 	out := os.Getenv("OPGATE_DUMP")
 	if out == "" {
@@ -21,8 +22,14 @@ func TestDumpPage(t *testing.T) {
 	sec := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/Cloudflare DNS token/credential", "op://Agents/Cloudflare DNS token/account id"},
 		Reason: "Create the DNS record www.example.com pointing to Cloudflare Pages", Cwd: "/Users/me/Development/acme-shop"},
 		"opgate read", "/bin/bash scripts/mac/cf-dns.sh POST /zones/{zone}/dns_records", claudeChain[1], claudeChain[2], claudeChain[3])
-	for name, id := range map[string]string{"ssh": r.ID, "secrets": sec.ID} {
+	px := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/Anthropic API key/credential"},
+		Reason: "Run the prompt evaluation against the Anthropic API (runs: python3 evals/run.py --suite smoke)", Cwd: "/Users/me/Development/acme-shop",
+		Proxy: &ProxySpec{Hosts: []string{"api.anthropic.com"}, Headers: []string{"x-api-key"}}},
+		"opgate run --proxy", "python3 evals/run.py --suite smoke", claudeChain[1], claudeChain[2], claudeChain[3])
+	css, _ := web.ReadFile("web/app.css")
+	for name, id := range map[string]string{"ssh": r.ID, "secrets": sec.ID, "proxy": px.ID} {
 		_, page := e.getPage("/r/" + id)
+		page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)
 		os.WriteFile(out+"-"+name+".html", []byte(page), 0o644)
 	}
 }
