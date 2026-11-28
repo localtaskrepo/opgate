@@ -24,7 +24,7 @@ func mkfile(t *testing.T, p, body string) {
 	}
 }
 
-// fakeHome makes a home folder with ~/Development/<repos>; macOS's /var → /private/var is resolved first.
+// fakeHome makes a temporary HOME with a Development folder of test repos; macOS's /var → /private/var is resolved first.
 func fakeHome(t *testing.T) string {
 	home, _ := filepath.EvalSymlinks(t.TempDir())
 	t.Setenv("HOME", home)
