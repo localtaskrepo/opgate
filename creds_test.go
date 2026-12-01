@@ -542,6 +542,17 @@ func TestCredsRegistryBuildValue(t *testing.T) {
 	if _, code := capture(t, func() int { return credsMain([]string{"validate"}) }); code != 1 {
 		t.Errorf("no registry: exit %d", code)
 	}
+	// plain `opgate creds` lists the standing rules also without a registry (here: no service to ask)
+	if out, code := capture(t, func() int { return credsMain(nil) }); code != 1 || !strings.Contains(out, "Standing rules: unknown") {
+		t.Errorf("no registry, standing rules (%d): %q", code, out)
+	}
+	credsReg = "~/missing.json"
+	if out, _ := capture(t, func() int { return credsMain(nil) }); !strings.Contains(out, "Standing rules") {
+		t.Errorf("unreadable registry, standing rules: %q", out)
+	}
+	if out, _ := capture(t, func() int { return credsMain([]string{"--json"}) }); strings.Contains(out, "Standing") {
+		t.Errorf("--json printed the standing rules: %q", out)
+	}
 	writeFile(t, dir, "reg.json", `{"credentials":[]}`)
 	credsReg = "~/reg.json"
 	if out, code := capture(t, func() int { return credsMain([]string{"validate"}) }); code != 0 || !strings.Contains(out, "0 credentials") {

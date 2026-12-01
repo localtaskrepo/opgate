@@ -49,6 +49,16 @@ type auditLine struct {
 	Detail string    `json:"detail"`
 }
 
+// standingItem makes it a run of a standing rule (standing.go). detail is "standing rule: <name>", followed by
+// "; failed: …" when the script ran with the values and failed, or "; not run: …" when it never got them.
+func standingItem(it *HistItem, detail string) {
+	rule, failure, _ := strings.Cut(detail, "; ")
+	it.Type, it.Status, it.By, it.Under = "standing", "used", "standing rule", rule
+	if failure != "" {
+		it.Status, it.Reason = "failed", failure
+	}
+}
+
 // history reads the audit log and returns its newest limit events, newest first.
 func (b *Broker) history(limit int) []HistItem {
 	f, err := os.Open(b.cfg.AuditLog)
@@ -92,10 +102,21 @@ func (b *Broker) history(limit int) []HistItem {
 			if l.Event == "granted" {
 				it.Type, it.Status, it.By = "reuse", "reused", "same-again permission"
 				it.Under = approvedBy[refsKey(l.Kind, l.Refs)]
+				if l.By == "standing" {
+					standingItem(&it, l.Detail)
+				}
 			}
 			items = append(items, &it)
 			byID[l.ID] = &it
 		case "approved", "denied", "expired", "error":
+			if l.Event == "error" && l.By == "standing" { // a refused run: the values never reached the script
+				it := base
+				it.Title, it.Command = pageTitle(r), agentCommand(l.Caller)
+				it.Reason, it.Runs = splitReason(l.Reason)
+				standingItem(&it, l.Detail)
+				items = append(items, &it)
+				continue
+			}
 			if it := byID[l.ID]; it != nil && it.Status == "pending" {
 				it.Status, it.By = l.Event, l.By
 				if l.Event == "error" && strings.Contains(l.Detail, "client went away") {
@@ -203,7 +224,12 @@ func statusLabel(it HistItem) string {
 	return capitalize(it.Status)
 }
 
-func typeLabel(it HistItem) string { return typeLabels[it.Type] }
+func typeLabel(it HistItem) string {
+	if it.Type == "standing" {
+		return "Scheduled run"
+	}
+	return typeLabels[it.Type]
+}
 
 // searchText is what the page's search matches against (lowercase).
 func searchText(it HistItem) string {

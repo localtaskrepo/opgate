@@ -45,6 +45,26 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   on a later hop (`ssh -A hop`, then `ssh <host>` on the hop): refused, logged as `key-refused` in the audit log. A
   connection without a binding (older clients, other ssh libraries) still signs; its use is logged as unbound.
   Autoloaded keys have no host limit.
+- **Standing rules** (the control item's `standing` field): the owner approves once that opgate itself runs one
+  script on a schedule with named secrets, for example a job that runs while the owner sleeps. At the rule's time (or
+  up to 2 h later, when the Mac was asleep) the service checks the file against the rule's SHA-256 and passes the
+  checked bytes through a pipe to the interpreter its `#!` line names, which must be in `/bin` or `/usr/bin` (at most
+  one argument, e.g. `#!/bin/bash` or `#!/usr/bin/env python3`), so no file agents can write is run. The run gets no
+  arguments, only `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `LANG` and an empty temporary folder as `HOME`, `TMPDIR` and
+  working folder, and the values on stdin, one line each in the rule's order (`IFS= read -r token`). The outcome
+  (`scheduled`, `exit`, `error`) goes to `~/Library/Logs/opgate/standing/<name>.json`. Only a run that worked (exit
+  0, no error) writes its stdout to `<name>.out` next to it; any other run removes the `.out`. A day without a run
+  (revoked, or the Mac asleep past the catch-up) leaves the last `.out`, so readers check that the `.json` names
+  today's `scheduled` time with exit 0 and no `error` before they read it (as `opgate guide` says). Output above 8 MB is an error, and so is a run longer than 15 min. Stderr is
+  discarded, so a diagnostic can't carry a value into a file agents read. No request ever matches a rule, so agents
+  can't start a run or get its secrets. An edited script has another hash and isn't run; a rule's name can't hold
+  `;`. Each run is in the audit log (by `standing`: `granted` when the values reached the script, its detail ending in
+  `; failed: …` when the script then failed; `error` with `; not run: …` when they didn't) and in the history as a
+  scheduled run (the overview lists a failed or refused run under "Needs attention" with its cause), and updates one
+  notice per rule, day and outcome (used the values, failed after getting them, or didn't start; category "Standing
+  rules", every run by default). Revoke on that notice or its page stops a run in progress (Revoke returns only
+  after it ended) and pauses the rule until opgate restarts, and both say so; delete it from the control item to end
+  it for good. `opgate status`, `opgate guide` and `opgate creds` list the rules.
 - **Activity and revoking.** Every use of a grant or key updates one notice. Revoke on the notice or page ends a
   grant or unloads a key; the overview page lists open requests, live grants and loaded keys, and the history.
 - **Credential map** (optional, `opgate creds`): checks a registry of credentials (where stored, who uses them,
@@ -63,11 +83,18 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   - A [service account](https://developer.1password.com/docs/service-accounts/) with **read-only** access to that
     vault. Save its token (`ops_…`) in an item of a vault the service account can't read, for example a field
     `credential` in your private vault.
-  - The control item in the agents' vault (default `op://Agents/opgate`), with two text fields. Only the owner can
-    edit it: it decides which passkeys may approve and which ssh keys load without approval.
+  - The control item in the agents' vault (default `op://Agents/opgate`), with two text fields and an optional
+    third. Only the owner can edit it: it decides which passkeys may approve, which ssh keys load without approval
+    and which scripts read secrets without asking.
     - `passkeys`: a JSON list, one element per `opgate enroll` (install step 6). Start with `[]`.
     - `autoload`: one `op://` reference to an ssh key per line, `#` comments; may be empty. For example
       `op://Agents/git signing key/private key`.
+    - `standing` (optional): a JSON list of standing rules, for example `[{"name": "Ops review", "script":
+      "/Users/me/ops/review.sh", "sha256": "<shasum -a 256 of the script>", "refs": ["op://Agents/Ops
+      token/credential"], "at": "Mon-Fri 07:45"}]`. `at` is the days and the time in the Mac's local time (only a
+      time: every day); the name gives the output's file name (letters and digits, `-` for the rest). A rule that
+      doesn't check out is left out and listed by `opgate status`; read again within 10 minutes of an edit, or at
+      once with `opgate reload`.
 - For approvals away from the Mac: an HTTPS name for the approval page and a reverse proxy for it (below). Without
   one, the page is only on `http://localhost:8742`.
 

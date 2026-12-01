@@ -41,6 +41,7 @@ var notifyCats = []notifyCat{
 	{"outcome", "Denied, expired, revoked", "A request ended without your approval, or something was revoked.", []string{lvSound, lvSilent, lvOff}, lvSilent, lvOff},
 	{"grant", "Same-again reuses", "A secret you approved for a while is used again.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvEvery, lvSilent},
 	{"key", "Approved ssh keys", "Each use of a key you loaded with approval.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvEvery, lvSilent},
+	{"standing", "Standing rules", "opgate runs a script you approved for good, with its secrets.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvEvery, lvSilent},
 	{"daily", "Keys without approval", "The keys loaded at start (autoload): one notice per day.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvFirst, lvSilent},
 }
 
@@ -451,11 +452,27 @@ func (n *notifyRouter) Revoked(a Activity) error {
 		if lv == lvOff {
 			return pushMsg{Kind: "clear", Tag: a.Tag}, pushOpts{TTL: time.Hour}, true
 		}
-		return pushMsg{Kind: "info", Title: title, Body: fmt.Sprintf("Used %d× before it was revoked.", a.Count),
+		return pushMsg{Kind: "info", Title: title, Body: revokedBody(a),
 			Icon: icon, Tag: a.Tag, Silent: lv == lvSilent}, pushOpts{TTL: time.Hour, Urgency: "low", Topic: pushTopic(a.Tag)}, true
 	})
 	return err
 }
+
+// revokedBody says what happened before the revoke, and for a standing rule how long the revoke lasts.
+func revokedBody(a Activity) string {
+	if a.Kind != "standing" {
+		return fmt.Sprintf("Used %d× before it was revoked.", a.Count)
+	}
+	done := standingDone[a.Outcome]
+	if done == "" {
+		done = "Ran"
+	}
+	return fmt.Sprintf("%s %d× today. %s", done, a.Count, standingRevokedNote)
+}
+
+// standingRevokedNote is what Revoke does to a standing rule, on the phone (notice, activity page) and in the status.
+const standingRevokedNote = "No scheduled runs until opgate restarts (a run in progress is stopped). To end the rule " +
+	"for good, delete it from the standing field of the opgate control item."
 
 // Test sends a test notice to one device.
 func (n *notifyRouter) Test(id string) error {

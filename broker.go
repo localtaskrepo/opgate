@@ -137,6 +137,7 @@ type Broker struct {
 	activity     map[string]*Activity // uses after an approval, by internal key (activity.go)
 	activityTags map[string]string    // random tag (page, notifications) -> internal key
 	revokedRefs  map[string]bool      // autoloaded keys revoked on the phone: not loaded again by reload
+	revokedRules map[string]bool      // standing rules revoked on the phone, by name: off until opgate restarts
 	ended        map[string]ended     // decided requests' outcomes for pages still showing them (events.go)
 	changes      changes              // wakes open pages (events.go)
 
@@ -146,7 +147,17 @@ type Broker struct {
 	pkMu         sync.Mutex
 	pkCache      []StoredPasskey
 	pkUntil      time.Time
-	views        map[string]time.Time // view token (cookie) -> until
+	stMu         sync.Mutex // the standing rules (standing.go), cached like the passkeys
+	stCache      []standingRule
+	stErrs       []error
+	stRead       bool
+	stUntil      time.Time
+	stCacheFor   time.Duration        // how long the rules are cached (the service: 10 min; tests: 0)
+	stDir        string               // the runs' output (standing.go)
+	stLast       map[string]time.Time // rule name -> the scheduled time it last ran for
+	stRuns       sync.WaitGroup
+	stActive     map[string]*standingRun // rule name -> its run in progress, guarded by mu (Revoke stops it)
+	views        map[string]time.Time    // view token (cookie) -> until
 
 	dismissMu  sync.Mutex // dismissed.json
 	cacheMu    sync.Mutex // the overview's audit facts
@@ -169,7 +180,7 @@ func newBroker(cfg Config, store SecretStore, n Notifier, keys *Agent, audit *Au
 	}
 	return &Broker{cfg: cfg, store: store, notify: n, keys: keys, hosts: sshHostKeys, wa: wa, audit: audit, now: time.Now,
 		pending: map[string]*Request{}, grants: map[string]*grant{}, revokedRefs: map[string]bool{},
-		ended: map[string]ended{}}, nil
+		revokedRules: map[string]bool{}, ended: map[string]ended{}}, nil
 }
 
 func randomID(n int) string {

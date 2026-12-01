@@ -112,6 +112,14 @@ func useTitle(a Activity) string {
 		return fmt.Sprintf("%s used (%d× today)", a.Title, a.Count)
 	case "grant":
 		return fmt.Sprintf("%s used again (%d×)", a.Title, a.Count)
+	case "standing":
+		switch a.Outcome {
+		case standingFailed:
+			return fmt.Sprintf("%s: scheduled run failed after getting the values (%d× today)", a.Title, a.Count)
+		case standingNotRun:
+			return fmt.Sprintf("%s: scheduled run didn't start, no values read (%d× today)", a.Title, a.Count)
+		}
+		return fmt.Sprintf("%s: scheduled run used the values (%d× today)", a.Title, a.Count)
 	}
 	return fmt.Sprintf("%s used (%d×)", a.Title, a.Count)
 }

@@ -154,17 +154,18 @@ if ($('details') && desktop.matches) $('details').open = true;
 
 // result shows the outcome and tries to close the tab. Browsers only allow that for a tab they opened for a
 // notification with nothing to go back to; otherwise the tab stays and the Overview button below the outcome leads on.
-function result(kind, title, text) {
+function result(kind, title, text, sub) {
   if (req) closeNotices('opgate-' + req.dataset.id);
   const g = $('glyph');
   if (g) g.setAttribute('d', kind === 'ok' ? 'M30 47l11 11 22-24' : 'M33 33l26 26M59 33L33 59');
   $('result').className = 'result ' + kind;
   $('rtitle').textContent = title;
   if (text) $('rtext').textContent = text;
+  if (sub) $('rsub').textContent = sub;
   document.body.classList.add('decided');
   setTimeout(() => {
     window.close();
-    setTimeout(() => { $('rsub').textContent = 'You can close this tab.'; }, 300);
+    setTimeout(() => { $('rsub').textContent = sub ? sub + ' You can close this tab.' : 'You can close this tab.'; }, 300);
   }, 1400);
 }
 
@@ -313,7 +314,8 @@ if (act) {
     busy(btn, true);
     try {
       const r = await post(`/u/${tag}/${stop ? 'stop' : 'revoke'}`);
-      result('no', 'Revoked', act.dataset.title + (r.stopped ? ` · ${r.stopped} running session${r.stopped > 1 ? 's' : ''} stopped` : ''));
+      if (act.dataset.note) result('no', 'Revoked', act.dataset.title + (r.stopped ? ' · the run in progress was stopped' : ''), act.dataset.note);
+      else result('no', 'Revoked', act.dataset.title + (r.stopped ? ` · ${r.stopped} running session${r.stopped > 1 ? 's' : ''} stopped` : ''));
     } catch (err) {
       busy(btn, false);
       if ($('msg2')) $('msg2').textContent = 'Could not revoke: ' + err.message;

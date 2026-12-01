@@ -43,6 +43,7 @@ type attnItem struct {
 	Title   string
 	Text    string // what it means and what to do
 	Raw     string // the message as logged (folded on the page)
+	RawFrom string // whose message Raw is; empty: 1Password's
 	When    string
 	Link    string
 	Restore string // ref of a revoked autoloaded key: the page offers to load it again
@@ -295,6 +296,28 @@ func explainError(detail string) string {
 		return "opgate couldn't use its 1Password service account: run `opgate bootstrap` at the Mac."
 	}
 	return "You approved it, but reading the value from 1Password failed."
+}
+
+// scheduledFailure says how a scheduled run failed (standing.go): what is "not run: <cause>" when the values never
+// reached the script, "failed: <cause>" when the script ran with them.
+func scheduledFailure(notRun bool, what string) (head, text string) {
+	if !notRun {
+		return "Scheduled run failed: ", "The script ran with the values and failed, so it left no report for the " +
+			"agents; the rule's .json in the standing folder has the details."
+	}
+	head = "Scheduled run didn't start: "
+	cause := strings.TrimPrefix(what, "not run: ")
+	switch {
+	case strings.HasPrefix(cause, "the script changed"):
+		return head, "The script changed since you approved it, so it didn't run and got no values. If you want " +
+			"the new version, check it and put its sha256 in the rule."
+	case strings.HasPrefix(cause, "reading op://"):
+		return head, "opgate couldn't read a value the rule names from 1Password, so the script didn't run. Check " +
+			"the item and field names in the rule."
+	case strings.Contains(cause, "no such file"):
+		return head, "The rule's script isn't there any more, so nothing ran and no values were read."
+	}
+	return head, "The script didn't run, so the values never reached it."
 }
 
 // ---------- dismissed past failures (~/.config/opgate/dismissed.json: key -> when)
@@ -567,17 +590,28 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 	}
 	defer f.Close()
 	type failure struct {
-		n      int
-		last   time.Time
-		detail string
+		n                      int
+		last                   time.Time
+		title, head, text, raw string
+		rawFrom                string
 	}
 	asked := map[string]time.Time{}
 	var lat []time.Duration
 	top := map[string]*countItem{}
 	topLast := map[string]time.Time{}
 	agents := map[string]*agentRow{}
-	failures := map[string]*failure{}
+	failures := map[string]*failure{} // by dismiss key
 	var failOrder []string
+	addFailure := func(key string, at time.Time, f failure) {
+		fl := failures[key]
+		if fl == nil {
+			fl = &f
+			failures[key] = fl
+			failOrder = append(failOrder, key)
+		}
+		fl.n++
+		fl.last, fl.text, fl.raw = at, f.text, f.raw
+	}
 	notifyN, notifyLast := 0, time.Time{}
 	for line := range auditLines(f) {
 		var l auditLine
@@ -596,7 +630,22 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 			}
 			return agents[name]
 		}
-		switch l.Event {
+		event := l.Event
+		if l.By == "standing" { // a scheduled run (standing.go): no request, nobody approved it, not a reuse
+			rule, what, failed := strings.Cut(strings.TrimPrefix(l.Detail, "standing rule: "), "; ")
+			if !failed {
+				uses = true
+			} else {
+				st.Failed++
+				if recent {
+					head, text := scheduledFailure(l.Event == "error", what)
+					addFailure("standing:"+head+rule, l.Time, failure{title: rule, head: head, text: text, raw: what,
+						rawFrom: "Message from the run"})
+				}
+			}
+			event = "" // counted above
+		}
+		switch event {
 		case "asked":
 			st.Requests++
 			asked[l.ID] = l.Time
@@ -637,18 +686,11 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 			}
 			st.Failed++
 			if recent {
-				title := "a request"
+				title, head := "a request", "Approved, but nothing was delivered: "
 				if len(l.Refs) > 0 && (l.Kind == KindSecrets || l.Kind == KindSSH || l.Kind == KindRestore) {
 					title = pageTitle(&Request{RequestIn: RequestIn{Kind: l.Kind, Refs: l.Refs}})
 				}
-				fl := failures[title]
-				if fl == nil {
-					fl = &failure{}
-					failures[title] = fl
-					failOrder = append(failOrder, title)
-				}
-				fl.n++
-				fl.last, fl.detail = l.Time, l.Detail
+				addFailure(title, l.Time, failure{title: title, head: head, text: explainError(l.Detail), raw: l.Detail})
 			}
 		case "notify-failed":
 			if recent {
@@ -675,10 +717,9 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 			}
 		}
 	}
-	for i := len(failOrder) - 1; i >= 0; i-- { // newest title first
-		title := failOrder[i]
-		fl := failures[title]
-		key := "error:" + title
+	for i := len(failOrder) - 1; i >= 0; i-- { // newest first
+		fl := failures[failOrder[i]]
+		key := "error:" + failOrder[i]
 		if t, ok := dismissed[key]; ok && !t.Before(fl.last) {
 			continue
 		}
@@ -686,8 +727,8 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 		if fl.n > 1 {
 			when = fmt.Sprintf("%d× · last %s", fl.n, when)
 		}
-		attn = append(attn, attnItem{Level: "bad", Title: "Approved, but nothing was delivered: " + title,
-			Text: explainError(fl.detail), Raw: short(fl.detail, 300), When: when, Dismiss: key})
+		attn = append(attn, attnItem{Level: "bad", Title: fl.head + fl.title,
+			Text: fl.text, Raw: short(fl.raw, 300), RawFrom: fl.rawFrom, When: when, Dismiss: key})
 	}
 	if t, ok := dismissed["notify"]; notifyN > 0 && (!ok || t.Before(notifyLast)) {
 		attn = append(attn, attnItem{Level: "warn", Title: fmt.Sprintf("Notifications failed %d× this week", notifyN),

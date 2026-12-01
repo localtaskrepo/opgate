@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "0.26.0"
+const version = "0.27.0"
 
 const usage = `opgate: phone-approved 1Password access for agents
 
@@ -33,7 +33,7 @@ const usage = `opgate: phone-approved 1Password access for agents
                                                 load an ssh key into opgate's agent for a while (only for NAME)
   opgate mode [auto|phone|touchid]              show or set how secrets are fetched (also for "op read/run")
   opgate guide                                  how agents should use opgate (print this into your context)
-  opgate status                                 pending requests and loaded keys
+  opgate status                                 pending requests, loaded keys and standing rules
   opgate creds [show ID|unused|validate]        the credential map: status, expiry, last use (no values)
   opgate reload                                 load the autoload keys again (after editing the control item)
   opgate enroll [--name NAME]                   register a passkey (prints the entry for 1Password)
@@ -161,6 +161,7 @@ func main() {
 		}
 	case "guide":
 		fmt.Print(guideText())
+		printStanding(os.Stdout)
 	case "mode":
 		if fs.NArg() == 1 {
 			err = setMode(fs.Arg(0))

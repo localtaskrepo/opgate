@@ -97,6 +97,7 @@ func (b *Broker) handleClient(c *net.UnixConn) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		b.autoload(ctx)
 		cancel()
+		b.forgetStanding()
 		in.Kind = "status"
 	}
 	if in.Kind == "status" {
@@ -105,6 +106,9 @@ func (b *Broker) handleClient(c *net.UnixConn) {
 			pend = append(pend, fmt.Sprintf("%s %s (%s)", r.ID, summary(r), r.Reason))
 		}
 		st := map[string]any{"pending": pend, "keys": b.keys.Keys(), "proxies": b.proxyStatus(), "version": version}
+		if rules := b.standingStatus(); len(rules) > 0 {
+			st["standing"] = rules
+		}
 		if item, since, ok := kcWait.waiting(); ok {
 			st["keychain"] = waitErr(item, since).Error()
 		} else if err := kcLocked.locked(); err != nil {
@@ -293,7 +297,15 @@ func (b *Broker) handler() http.Handler {
 		if req.URL.Query().Get("go") == "revoke" {
 			d.Go = "revoke"
 		}
-		d.KindLabel = map[string]string{"grant": "Secrets · same again", "key": "SSH key", "daily": "SSH key · no approval"}[a.Kind]
+		d.KindLabel = map[string]string{"grant": "Secrets · same again", "key": "SSH key", "daily": "SSH key · no approval",
+			"standing": "Secrets · standing rule"}[a.Kind]
+		d.Done = standingDone[a.Outcome]
+		if d.Done == "" {
+			d.Done = "Used"
+		}
+		if a.Kind == "standing" {
+			d.RevokeNote = standingRevokedNote
+		}
 		if !a.Until.IsZero() {
 			d.Until = a.Until.Local().Format("15:04")
 		}
@@ -384,6 +396,8 @@ type activityData struct {
 	Found                bool
 	A                    Activity
 	Go, KindLabel, Until string
+	RevokeNote           string // kind standing: what Revoke does and how long it lasts
+	Done                 string // what each counted entry was: "Used", or a standing run's outcome
 }
 
 type durOpt struct {
@@ -530,6 +544,7 @@ func serve() error {
 	b.push = notify
 	b.kcSnapshot = kcStore.snapshot
 	b.passkeyCache = time.Minute
+	b.stCacheFor, b.stDir = 10*time.Minute, filepath.Join(filepath.Dir(cfg.AuditLog), "standing")
 	keys.OnUse = b.keyUsed
 	keys.OnRefuse = b.keyRefused
 	keys.OnUpstream = b.upstreamUsed
@@ -556,6 +571,7 @@ func serve() error {
 		srv := &http.Server{Addr: cfg.Listen, Handler: b.handler(), ReadHeaderTimeout: 10 * time.Second}
 		errc <- srv.ListenAndServe()
 	}()
+	go b.standingLoop()
 	log.Printf("opgate %s: requests %s, agent %s, page %s (%s)", version, cfg.Socket, cfg.AgentSocket, cfg.Listen, cfg.PublicURL)
 	// after the sockets are up: the first keychain read of a new build waits for the owner's answer at the Mac
 	go func() {

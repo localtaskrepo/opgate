@@ -220,6 +220,7 @@ body.decided .request, body.decided .bar { display: none; }
 .uses { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .uses > li { padding: 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); }
 .uses .when { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+.uses .when span { min-width: 0; overflow-wrap: anywhere; } /* a long folder wraps on a phone */
 .uses .when span:first-child { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
 .uses .mono { font-size: 12px; }
 .uses .cmd { margin: 0; }

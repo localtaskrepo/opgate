@@ -23,7 +23,7 @@
     <a class="btn home" href="/">Overview</a>
   </div>
 {{else}}
-  <section class="request" id="act" data-tag="{{.A.Tag}}" data-go="{{.Go}}" data-title="{{.A.Title}}" data-count="{{.A.Count}}" data-revoked="{{.A.Revoked}}" style="display:block">
+  <section class="request" id="act" data-tag="{{.A.Tag}}" data-go="{{.Go}}" data-title="{{.A.Title}}" data-note="{{.RevokeNote}}" data-count="{{.A.Count}}" data-revoked="{{.A.Revoked}}" style="display:block">
     <div class="main">
       <div class="top"><a class="brand" href="/"><span class="mark"><img src="/favicon.svg" alt=""></span>opgate <span class="hlink">· overview</span></a>
         <span class="timer">{{if .A.Revoked}}revoked{{else if .Until}}until {{.Until}}{{else}}today{{end}}</span></div>
@@ -31,7 +31,8 @@
         <div class="tile">{{if eq .A.Kind "grant"}}<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10.5" rx="2.6"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>{{else}}<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 20 3"/><path d="m16 7 3 3"/><path d="m18.5 4.5 2 2"/></svg>{{end}}</div>
         <div><div class="kind">{{.KindLabel}}</div><h1>{{.A.Title}}</h1></div>
       </div>
-      <p class="note">Used <b>{{.A.Count}}×</b>{{if eq .A.Kind "daily"}} today{{end}}. Newest first{{if gt .A.Count (len .A.Uses)}} (last {{len .A.Uses}}){{end}}.</p>
+      <p class="note">{{.Done}} <b>{{.A.Count}}×</b>{{if or (eq .A.Kind "daily") (eq .A.Kind "standing")}} today{{end}}. Newest first{{if gt .A.Count (len .A.Uses)}} (last {{len .A.Uses}}){{end}}.</p>
+      {{if and .A.Revoked .RevokeNote}}<p class="note"><b>Revoked.</b> {{.RevokeNote}}</p>{{end}}
       <ol class="uses">
         {{range .A.Uses}}<li>
           <div class="when"><span>{{.Time.Local.Format "15:04:05"}}</span>{{if .Project}}<span class="proj">{{if .Icon}}<img class="picon" src="{{.Icon}}" alt="">{{end}}{{.Project}}</span>{{end}}{{if .Agent}}<span>{{.Agent}}</span>{{end}}{{if .Folder}}<span class="mono">{{.Folder}}</span>{{end}}</div>
@@ -54,6 +55,7 @@
       <button class="btn deny revoke" id="revoke"><span class="spin"></span><span>Revoke</span></button>
     </div>
     {{if eq .A.Kind "daily"}}<p class="note" style="margin:8px 2px 0;font-size:13px">Whatever uses this key (git signing, ssh) stops until you load it again here (with your passkey).</p>{{end}}
+    {{if .RevokeNote}}<p class="note" style="margin:8px 2px 0;font-size:13px">{{.RevokeNote}}</p>{{end}}
     <div id="msg2"></div>
   </div></div>{{else if eq .A.Kind "daily"}}<div class="bar" id="bar"><div class="inner">
     <div class="actions" style="grid-template-columns:1fr"><button class="btn ok" id="restore"><span class="spin"></span><span>Load the key again</span></button></div>

@@ -48,7 +48,7 @@ Prefer opgate for several values at once: one approval instead of one per value.
       be in known_hosts) limits the key to that host and shows it to the owner; give it whenever you know the host
   opgate read --reason "..." "op://{vault}/<item>?document" > file
       a Document item's file (e.g. an oauth2.txt); write it only to a private temp dir and delete it afterwards
-  opgate status      pending requests and loaded keys
+  opgate status      pending requests, loaded keys and standing rules
 
 Rules:
 - The reason is what the owner reads on a small screen: one sentence, concrete (the action and the target), e.g.
@@ -62,6 +62,11 @@ Rules:
 - The owner's own 1Password ssh keys are not offered to agents: a host that needs another key (and scripts that
   use it) needs "opgate ssh-add" for that key first. "agent refused operation" or "Permission denied (publickey)"
   from ssh means that key isn't loaded.
+- Standing rules (listed at the end): the owner approved a script once, and opgate itself runs it on the rule's
+  schedule with its secrets. Each run writes its outcome to the rule's .json, and its report to the .out only when
+  it worked. Read the .json first: use the .out only when "scheduled" is today's run time, "exit" is 0 and there is
+  no "error". Otherwise today's run failed, didn't start or hasn't happened (an older .out may still be there): say
+  so and don't use the report. You can't start a run or get those secrets; asking for them still goes to the phone.
 - If opgate's service isn't running, it falls back to 1Password (Touch ID) by itself and says so on stderr.
 - A locked screen is no reason to wait for the owner or to ask them to unlock the Mac: ask opgate, the owner
   approves on the phone. If opgate says it is waiting for keychain access or can't read the keychain, an opgate

@@ -17,10 +17,12 @@ import (
 // the key and still run). Revoking only takes access away, so it needs no passkey.
 type Activity struct {
 	Tag      string
-	Kind     string // "grant", "key", "daily"
+	Kind     string // "grant", "key", "daily", "standing"
 	Title    string // "Router key", "Cloudflare DNS token"
 	Ref      string
 	GrantKey string // kind grant
+	Rule     string // kind standing: the rule's name
+	Outcome  string // kind standing: standingRan, standingFailed or standingNotRun
 	KeyFP    string // kinds key, daily
 	Until    time.Time
 	Count    int
@@ -183,6 +185,11 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 	if a.Kind == "daily" { // an autoloaded key stays unloaded until the owner restores it with a passkey
 		b.revokedRefs[a.Ref] = true
 	}
+	var run *standingRun
+	if a.Kind == "standing" { // until opgate restarts; for good: delete the rule from the control item
+		b.revokedRules[a.Rule] = true
+		run = b.stActive[a.Rule] // under the same lock as the flag: no run starts after this
+	}
 	if g := b.grants[a.GrantKey]; a.Kind == "grant" && g != nil && g.Until.Equal(a.Until) { // not a newer grant
 		delete(b.grants, a.GrantKey)
 	}
@@ -190,13 +197,17 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 	c.Uses = slices.Clone(a.Uses)
 	b.mu.Unlock()
 	defer b.changes.publish()
+	stopped := 0
+	if run != nil { // a run in progress ends (killed if it got the values) before Revoke returns
+		b.stopRun(run)
+		stopped++
+	}
 	if c.Kind != "grant" && c.KeyFP != "" {
 		// an approved key only if it is still this load (a newer approval has another end time)
 		if k, ok := b.keys.loadedFP(c.KeyFP); ok && (c.Kind == "daily" || k.Until.Equal(c.Until)) {
 			b.keys.Remove(c.KeyFP)
 		}
 	}
-	stopped := 0
 	if stop && c.Kind == "key" { // only sessions of an approved key; and only processes that are still the same
 		seen := map[int]bool{}
 		for _, u := range c.Uses {

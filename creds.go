@@ -954,13 +954,20 @@ func credsMain(args []string) int {
 	if err := fs.Parse(flags); err != nil {
 		return 2
 	}
+	plain := len(pos) == 0 && !*asJSON && !*quiet // the table, followed by the standing rules
 	if *file == "" {
+		if plain {
+			defer printStanding(os.Stdout)
+		}
 		fmt.Fprintln(os.Stderr, "opgate creds: off, this build names no registry (OPGATE_CREDS_REGISTRY in install.env, README.md \"Configure\"); --file REGISTRY checks one")
 		return 1
 	}
 	reg, err := loadRegistry(*file)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "opgate creds:", err)
+		if plain {
+			printStanding(os.Stdout)
+		}
 		return 1
 	}
 	sub := ""
@@ -1048,6 +1055,9 @@ func credsMain(args []string) int {
 		fmt.Println(string(b))
 	case !*quiet:
 		printTable(os.Stdout, reports)
+		if plain {
+			printStanding(os.Stdout)
+		}
 	}
 	return code
 }

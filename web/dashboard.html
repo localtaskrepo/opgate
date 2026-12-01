@@ -63,7 +63,7 @@
       {{if .Text}}<div class="txt">{{.Text}}</div>{{end}}
       {{if .When}}<div class="when">{{.When}}</div>{{end}}
     {{if .Link}}</a>{{end}}
-    {{if .Raw}}<details class="raw"><summary>Message from 1Password</summary><code>{{.Raw}}</code></details>{{end}}
+    {{if .Raw}}<details class="raw"><summary>{{or .RawFrom "Message from 1Password"}}</summary><code>{{.Raw}}</code></details>{{end}}
     {{if or .Restore .Dismiss}}<div class="acts">
       {{if .Restore}}<button type="button" class="minibtn ok restore" data-ref="{{.Restore}}">Load it again</button>{{end}}
       {{if .Dismiss}}<button type="button" class="minibtn dismiss" data-key="{{.Dismiss}}">Dismiss</button>{{end}}
@@ -102,6 +102,7 @@
         <option value="">All types</option>
         <option value="request">Requests</option>
         <option value="reuse">Reuses</option>
+        <option value="standing">Scheduled runs</option>
         <option value="key">Key uses</option>
         <option value="1password">1Password (Touch ID)</option>
         <option value="op">op commands</option>

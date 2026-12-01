@@ -17,7 +17,8 @@ with that.
 Agents run as the same user and can edit any file opgate reads, so what decides access lives where they can't write:
 
 - **The control item** in 1Password (`OPGATE_CONTROL_ITEM`), editable only by the owner: `passkeys` (which passkeys
-  may approve) and `autoload` (which ssh keys load without approval). The service account only reads.
+  may approve), `autoload` (which ssh keys load without approval) and `standing` (which scripts opgate runs on a
+  schedule with which references). The service account only reads.
 - **The service account token** in a login keychain item of each build's own (account `store-<build>`), which only
   the build that created it reads without a prompt; any other build or program gets a dialog at the Mac. How signing
   keeps the access list stable and why it uses a local identity, not a Developer ID: README, "Why it is signed this
@@ -54,6 +55,13 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   example git signing).
 - **Proxied requests** (`run --proxy`): once approved, every HTTPS request the command sends to an approved host
   gets the value, without asking again, until the command exits (at most 4 h). Each is in the audit log.
+- **Standing rules** (the control item's `standing`): at the rule's time, opgate itself runs the rule's script, if it
+  still has the content hash the owner wrote down, with the rule's references on stdin. The interpreter its `#!` line
+  names must be in `/bin` or `/usr/bin` and reads the checked bytes from a pipe, so no file agents can write is run. No
+  request is ever approved by a rule: agents get the script's output, not the values, and can't start a run. Every
+  run is in the audit log and a notice. Revoke sets the rule's flag and stops its run in progress under the same
+  lock a run takes before it reads the values, and returns only after that run ended: no run gets the values after
+  Revoke returns. The revoke lasts until opgate restarts; deleting the rule from the control item ends it for good.
 - **"Same again"** grants, for the time the owner picked, cover the same references from the same script (path and
   content hash) and subcommand, or the same full command, in the same folder and agent session. Each reuse updates a
   notice.
@@ -69,7 +77,14 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   the value. The proxy's token is in the command's environment, readable by any process of the user, like the
   rest of that environment.
 - Who asked comes from the kernel (executable paths, start times, working folders); command lines are shown but
-  can be faked.
+  can be faked. The script a "same again" grant is tied to comes from the interpreter's command line (the
+  interpreter itself from the kernel), so a process that means to can pretend to be that script.
+- A standing rule's run is a process of the user: another process of the user sees its command lines (the
+  script's own commands included, so it must not put a value in an argument), and the run uses tools agents could
+  replace if the script calls them from folders they can write (Homebrew's). Its `PATH` holds only system folders
+  and its `HOME` is empty for that reason; approve scripts that call system tools by name, and read what a script
+  prints on stdout: that output is the agents'. Its stderr is discarded, so a careless diagnostic doesn't land in a
+  file agents read.
 - The audit log and history are informational: any process of the user can write to them.
 - The credential registry (`opgate creds`) is a report only; it never feeds approvals.
 - A host limit (`ssh-add --host`) holds only on connections ssh binds to a host (`session-bind@openssh.com`): a
