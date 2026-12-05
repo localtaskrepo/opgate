@@ -119,7 +119,7 @@ const clamp = box => {
   const t = box.querySelector('.text');
   const more = t && t.scrollHeight > t.clientHeight + 2;
   box.classList.toggle('clamped', more);
-  const hint = box.nextElementSibling?.querySelector('.more');
+  const hint = box.previousElementSibling?.querySelector('.more');
   if (hint) hint.hidden = !more;
 };
 document.querySelectorAll('.cmd').forEach(clamp);

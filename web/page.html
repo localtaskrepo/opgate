@@ -1,10 +1,6 @@
 {{define "i-key"}}<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 20 3"/><path d="m16 7 3 3"/><path d="m18.5 4.5 2 2"/></svg>{{end}}
 {{define "i-lock"}}<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10.5" rx="2.6"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><path d="M12 14.5v2.5"/></svg>{{end}}
-{{define "i-user"}}<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></svg>{{end}}
 {{define "i-finger"}}<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 7.5a7 7 0 0 1 12 4.9"/><path d="M4.5 12.5a7.5 7.5 0 0 1 .6-3"/><path d="M8.5 19.5a12 12 0 0 1-1.5-6 5 5 0 0 1 10 0v1"/><path d="M12 13.5a17 17 0 0 0 1.8 7.5"/><path d="M16.9 17.5a14 14 0 0 1-.4 3"/><path d="M12 5.5a8 8 0 0 0-1.5.15"/></svg>{{end}}
-{{define "i-agent"}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4M5.3 5.3l2.8 2.8M15.9 15.9l2.8 2.8M5.3 18.7l2.8-2.8M15.9 8.1l2.8-2.8"/></svg>{{end}}
-{{define "i-file"}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m10 13-2 2 2 2M14 13l2 2-2 2"/></svg>{{end}}
-{{define "i-folder"}}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>{{end}}
 {{define "i-chev"}}<svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>{{end}}
 {{define "brand"}}<a class="brand" href="/" title="Overview"><span class="mark"><img src="/favicon.svg" alt=""></span>opgate <span class="hlink">· overview</span></a>{{end}}
 <!doctype html>
@@ -27,18 +23,18 @@
 {{if not .Found}}
   <div class="empty">
     <div class="tile">{{template "i-lock"}}</div>
-    <h2 style="margin:8px 0 0;color:var(--fg);font-size:21px">Nothing to decide</h2>
-    {{if eq .Ended "approved"}}<p style="margin:0">This request was approved.</p>
-    {{else if eq .Ended "denied"}}<p style="margin:0">This request was denied.</p>
-    {{else if eq .Ended "expired"}}<p style="margin:0">This request expired: nobody decided in time.</p>
-    {{else if .Ended}}<p style="margin:0">This request ended: the agent stopped waiting, or it failed.</p>
-    {{else}}<p style="margin:0">This request was already decided or has expired.</p>{{end}}
+    <h2>Nothing to decide</h2>
+    {{if eq .Ended "approved"}}<p>This request was approved.</p>
+    {{else if eq .Ended "denied"}}<p>This request was denied.</p>
+    {{else if eq .Ended "expired"}}<p>This request expired: nobody decided in time.</p>
+    {{else if .Ended}}<p>This request ended: the agent stopped waiting, or it failed.</p>
+    {{else}}<p>This request was already decided or has expired.</p>{{end}}
     <a class="btn home" href="/">Overview</a>
   </div>
 {{else if .Enroll}}
   <section class="request" style="display:block"><div class="main">
-    <div class="top">{{template "brand"}}<span class="timer" id="timer" data-expires="{{.ExpiresAt}}"><span class="dot"></span><span id="left">--:--</span></span></div>
-    <div class="hero"><div class="tile">{{template "i-user"}}</div><div><div class="kind">New passkey</div><h1>Register “{{.R.Name}}”</h1></div></div>
+    <div class="top">{{template "brand"}}<span class="timer" id="timer" data-expires="{{.ExpiresAt}}"><span class="dot"></span>expires in <span id="left">--:--</span></span></div>
+    <div class="ask"><div class="kind">New passkey</div><h1>Register “{{.R.Name}}”</h1></div>
     <p class="note">Only continue if you just ran <code>opgate enroll</code>. The passkey only counts once its printed entry is in 1Password (Agents/opgate, field passkeys).</p>
   </div></section>
   <div class="bar"><div class="inner"><div class="actions" style="grid-template-columns:1fr">
@@ -47,35 +43,37 @@
 {{else}}
   <section class="request" id="req" data-id="{{.R.ID}}" data-go="{{.Go}}"{{if .Auto}} data-auto="1"{{end}} data-title="{{.Title}}">
     <div class="main">
-      <div class="top">{{template "brand"}}<span class="timer" id="timer" data-expires="{{.ExpiresAt}}"><span class="dot"></span><span id="left">--:--</span></span></div>
-      <div class="hero">
-        <div class="tile">{{if eq .Kind "ssh"}}{{template "i-key"}}{{else}}{{template "i-lock"}}{{end}}</div>
-        <div><div class="kind">{{.KindLabel}}</div><h1>{{.Title}}</h1></div>
+      <div class="top">{{template "brand"}}<span class="timer" id="timer" data-expires="{{.ExpiresAt}}"><span class="dot"></span>expires in <span id="left">--:--</span></span></div>
+      <div class="ask">
+        <div class="kind">{{.KindLabel}}</div>
+        <h1>{{.Title}}</h1>
+        <ul class="refs">{{if eq (len .Refs) 1}}{{range .Refs}}{{if .Field}}<li><span class="item">{{if eq $.Kind "ssh"}}Key{{else}}Fields{{end}}</span> <span class="field">{{.Field}}</span></li>{{end}}{{end}}
+          {{else}}{{range .Refs}}<li><span class="item">{{.Item}}</span>{{if .Field}} <span class="field">{{.Field}}</span>{{end}}</li>{{end}}{{end}}</ul>
+        {{if .Host}}<p class="limit">{{template "i-key"}}<span>Only for host <b>{{.Host}}</b></span></p>{{end}}
+        {{if .ProxyHosts}}<p class="limit">{{template "i-lock"}}<span>Stays in opgate: added on the way to {{range $i, $h := .ProxyHosts}}{{if $i}}, {{end}}<b class="mono">{{$h}}</b>{{end}}, in the header {{.ProxyHeaders}}</span></p>{{end}}
       </div>
-      <p class="reason">{{.Reason}}</p>
-      <div class="chips">
-        {{if .Project}}<span class="chip">{{if .Icon}}<img class="picon" src="{{.Icon}}" alt="">{{else}}{{template "i-folder"}}{{end}}<b>{{.Project}}</b></span>{{end}}
-        {{if .Agent}}<span class="chip">{{template "i-agent"}}<b>{{.Agent}}</b></span>{{end}}
-        {{if .Script}}<span class="chip">{{template "i-file"}}<span class="mono">{{.Script}}</span></span>{{end}}
-        {{if .Folder}}<span class="chip">{{template "i-folder"}}<span class="mono">{{.Folder}}</span></span>{{end}}
-        {{if .Host}}<span class="chip">{{template "i-key"}}<span>only <b>{{.Host}}</b></span></span>{{end}}
-      </div>
-      {{if .Command}}<div class="cmd" id="cmd"><div class="text" data-cmd>{{.Command}}</div></div><p class="hint">The command the agent ran<span class="more"> · tap to expand</span></p>{{end}}
+      {{if or .Agent .Project}}<section class="grp">
+        <h2>Who asked <span>· from macOS</span></h2>
+        <dl class="who">
+          {{if .Agent}}<dt>Agent</dt><dd>{{.Agent}}</dd>{{end}}
+          {{if .Project}}<dt>Project</dt><dd>{{if .Icon}}<img class="picon" src="{{.Icon}}" alt="">{{end}}{{.Project}}</dd>{{end}}
+        </dl>
+      </section>{{end}}
+      <section class="grp said">
+        <h2>What it says <span>· its own words, not checked</span></h2>
+        <p class="reason">{{.Reason}}</p>
+        {{if .Folder}}<dl class="who"><dt>Folder</dt><dd class="mono">{{.Folder}}</dd></dl>{{end}}
+        {{if .Command}}<div class="lbl">{{if .Script}}Runs <span class="mono">{{.Script}}</span>{{else}}The command it ran{{end}}<span class="more"> · tap to expand</span></div>
+        <div class="cmd" id="cmd"><div class="text" data-cmd>{{.Command}}</div></div>{{end}}
+      </section>
     </div>
     <aside class="side">
       <details id="details">
         <summary>Details {{template "i-chev"}}</summary>
         <div class="facts">
-          <div class="fact"><div class="k">{{if eq .Kind "ssh"}}Key{{else}}Secrets{{end}}</div>
-            {{range .Refs}}<div class="ref"><span class="item">{{.Item}}</span><span class="field">{{.Field}}</span></div>{{end}}
-            {{if .TTL}}<div class="ref"><span class="item" style="font-weight:400;color:var(--muted)">Loaded for</span><span class="field">{{.TTL}}</span></div>{{end}}
-          </div>
-          {{if .Host}}<div class="fact"><div class="k">Only for host</div><div class="ref"><span class="item">{{.Host}}</span></div>
+          {{if .TTL}}<div class="fact"><div class="k">Asked to load it for</div>{{.TTL}}</div>{{end}}
+          {{if .HostKeys}}<div class="fact"><div class="k">Host keys of {{.Host}}</div>
             {{range .HostKeys}}<div class="ref"><span class="field fp">{{.}}</span></div>{{end}}</div>{{end}}
-          {{if .ProxyHosts}}<div class="fact"><div class="k">Stays in opgate, added on the way to</div>
-            {{range .ProxyHosts}}<div class="ref"><span class="item mono">{{.}}</span></div>{{end}}
-            <div class="ref"><span class="item" style="font-weight:400;color:var(--muted)">In the header</span><span class="field">{{$.ProxyHeaders}}</span></div>
-          </div>{{end}}
           {{if .Runs}}<div class="fact"><div class="k">{{if .ProxyHosts}}Gets placeholders{{else}}Gets the secrets{{end}}</div><pre class="code" data-cmd>{{.Runs}}</pre></div>{{end}}
           <div class="fact"><div class="k">Expires</div>{{.ExpiresClock}} if nobody decides</div>
           <div class="fact"><div class="k">Process chain (command lines as the processes report them)</div>

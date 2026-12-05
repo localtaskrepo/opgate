@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/ed25519"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // TestDumpPage writes rendered approval pages (ssh, secrets, proxied secrets) with the stylesheet inlined to
@@ -26,12 +31,74 @@ func TestDumpPage(t *testing.T) {
 		Reason: "Run the prompt evaluation against the Anthropic API (runs: python3 evals/run.py --suite smoke)", Cwd: "/Users/me/Development/acme-shop",
 		Proxy: &ProxySpec{Hosts: []string{"api.anthropic.com"}, Headers: []string{"x-api-key"}}},
 		"opgate run --proxy", "python3 evals/run.py --suite smoke", claudeChain[1], claudeChain[2], claudeChain[3])
+	// an ssh key limited to one host, and a request with long content
+	pub, _, _ := ed25519.GenerateKey(nil)
+	hk, _ := ssh.NewPublicKey(pub)
+	hr := e.ask(RequestIn{Kind: KindSSH, Refs: []string{"op://Agents/opgate deploy key/private key"}, TTL: 15 * time.Minute,
+		Reason: "Deploy the static site to the example web server", Cwd: "/Users/me/Development/acme-shop"}, claudeChain...)
+	hr.host = &hostLimit{Name: "web", Addr: "192.0.2.10", Keys: []ssh.PublicKey{hk}}
+	long := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/Example payments sandbox key with a long item name/credential",
+		"op://Agents/Example payments sandbox key with a long item name/webhook signing secret", "op://Agents/Example mail relay/password"},
+		Reason: strings.Repeat("Run the end-to-end checkout test against the sandbox, then send the receipt mail through the relay to check the template renders. ", 3),
+		Cwd:    "/Users/me/Development/acme-shop/services/checkout/integration-tests/sandbox"},
+		"opgate run", "/usr/bin/env node --test test/e2e/checkout-with-receipt-mail.test.mjs --reporter spec --timeout 120000 && python3 scripts/check_receipt.py --inbox sandbox --wait 60", claudeChain[1], claudeChain[2], claudeChain[3])
+	en, _ := e.b.Submit(RequestIn{Kind: KindEnroll, Name: "phone"}, nil)
 	css, _ := web.ReadFile("web/app.css")
-	for name, id := range map[string]string{"ssh": r.ID, "secrets": sec.ID, "proxy": px.ID} {
-		_, page := e.getPage("/r/" + id)
+	pages := map[string]string{"ssh": "/r/" + r.ID, "secrets": "/r/" + sec.ID, "proxy": "/r/" + px.ID, "host": "/r/" + hr.ID,
+		"long": "/r/" + long.ID, "enroll": "/enroll/" + en.ID + "?k=" + en.enrollKey, "gone": "/r/unknown"}
+	for name, u := range pages {
+		_, page := e.getPage(u)
 		page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)
 		os.WriteFile(out+"-"+name+".html", []byte(page), 0o644)
 	}
+}
+
+// TestDumpActivity writes the activity page of an approved same-again grant to $OPGATE_DUMP-activity.html.
+func TestDumpActivity(t *testing.T) {
+	out := os.Getenv("OPGATE_DUMP")
+	if out == "" {
+		t.Skip("set OPGATE_DUMP")
+	}
+	e := newEnv(t)
+	a := newAuthenticator("approve.example")
+	e.enroll(a)
+	r := e.ask(cfReq)
+	e.approve(a, r, "15m", 0x05)
+	e.b.Wait(context.Background(), r)
+	for range 2 { // two reuses of the grant
+		e.b.Wait(context.Background(), e.ask(cfReq))
+	}
+	e.b.mu.Lock()
+	tag := ""
+	for _, act := range e.b.activity {
+		if act.Kind == "grant" {
+			tag = act.Tag
+		}
+	}
+	e.b.mu.Unlock()
+	_, page := e.getPage("/u/" + tag)
+	css, _ := web.ReadFile("web/app.css")
+	page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)
+	os.WriteFile(out+"-activity.html", []byte(page), 0o644)
+}
+
+// TestDumpStanding writes the activity page of a revoked standing-rule run to $OPGATE_DUMP-standing.html.
+func TestDumpStanding(t *testing.T) {
+	out := os.Getenv("OPGATE_DUMP")
+	if out == "" {
+		t.Skip("set OPGATE_DUMP")
+	}
+	e, _ := standingEnv(t)
+	tick(e, "2026-11-30 07:45")
+	tag := standingTag(t, e)
+	if code, body := e.post("/u/"+tag+"/revoke", nil); code != 200 {
+		t.Fatalf("revoke: %d %s", code, body)
+	}
+	_, page := e.getPage("/u/" + tag)
+	page = regexp.MustCompile(`(/private)?/var/folders/[^<\s]*?/TestDumpStanding[0-9]+/[0-9]+`).ReplaceAllString(page, "/Users/me/ops") // the test's temp folder
+	css, _ := web.ReadFile("web/app.css")
+	page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)
+	os.WriteFile(out+"-standing.html", []byte(page), 0o644)
 }
 
 // TestDumpOverview writes the overview (locked and unlocked) with the stylesheet inlined to $OPGATE_DUMP.

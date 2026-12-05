@@ -18,8 +18,8 @@
 <div class="page"><div class="card">
 {{if not .Found}}
   <div class="empty">
-    <h2 style="margin:8px 0 0;color:var(--fg);font-size:21px">Nothing here</h2>
-    <p style="margin:0">This activity is gone: opgate was restarted, or it's older than a day.</p>
+    <h2>Nothing here</h2>
+    <p>This activity is gone: opgate was restarted, or it's older than a day.</p>
     <a class="btn home" href="/">Overview</a>
   </div>
 {{else}}
@@ -27,10 +27,7 @@
     <div class="main">
       <div class="top"><a class="brand" href="/"><span class="mark"><img src="/favicon.svg" alt=""></span>opgate <span class="hlink">· overview</span></a>
         <span class="timer">{{if .A.Revoked}}revoked{{else if .Until}}until {{.Until}}{{else}}today{{end}}</span></div>
-      <div class="hero">
-        <div class="tile">{{if eq .A.Kind "grant"}}<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10.5" width="16" height="10.5" rx="2.6"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>{{else}}<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3 20 3"/><path d="m16 7 3 3"/><path d="m18.5 4.5 2 2"/></svg>{{end}}</div>
-        <div><div class="kind">{{.KindLabel}}</div><h1>{{.A.Title}}</h1></div>
-      </div>
+      <div class="ask"><div class="kind">{{.KindLabel}}</div><h1>{{.A.Title}}</h1></div>
       <p class="note">{{.Done}} <b>{{.A.Count}}×</b>{{if or (eq .A.Kind "daily") (eq .A.Kind "standing")}} today{{end}}. Newest first{{if gt .A.Count (len .A.Uses)}} (last {{len .A.Uses}}){{end}}.</p>
       {{if and .A.Revoked .RevokeNote}}<p class="note"><b>Revoked.</b> {{.RevokeNote}}</p>{{end}}
       <ol class="uses">

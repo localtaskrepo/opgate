@@ -215,7 +215,26 @@ func TestProjectOnPages(t *testing.T) {
 	var buf bytes.Buffer
 	buf.ReadFrom(resp.Body)
 	resp.Body.Close()
-	if !strings.Contains(buf.String(), "<b>demo</b>") || !strings.Contains(buf.String(), `class="picon" src="/project-icon/`) {
-		t.Error("request page without the project chip")
+	if !strings.Contains(buf.String(), "demo</dd>") || !strings.Contains(buf.String(), `class="picon" src="/project-icon/`) {
+		t.Error("request page without the project and its icon")
+	}
+}
+
+// The folder comes from the client over the socket, unchecked: the page shows it with the agent's own words, not
+// under "from macOS" with what the kernel tells.
+func TestClientFolderNotShownAsChecked(t *testing.T) {
+	e := newEnv(t)
+	in := cfReq
+	in.Cwd = "/made/up/folder"
+	r := e.ask(in)
+	r.Asker = Asker{Agent: "Claude Code", Project: "demo"}
+	_, page := e.getPage("/r/" + r.ID)
+	who, said := strings.Index(page, "from macOS"), strings.Index(page, "its own words, not checked")
+	folder := strings.Index(page, "/made/up/folder")
+	if who < 0 || said < 0 || folder < 0 {
+		t.Fatalf("page without the groups or the folder (%d, %d, %d)", who, said, folder)
+	}
+	if folder < said {
+		t.Error("the client's folder is shown with what macOS tells")
 	}
 }
