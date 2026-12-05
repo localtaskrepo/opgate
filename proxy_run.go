@@ -98,8 +98,8 @@ func parseEnvRefs(envs []string) (map[string]string, []string, error) {
 	var refs []string
 	for _, e := range envs {
 		k, v, ok := strings.Cut(e, "=")
-		if !ok || k == "" || !strings.HasPrefix(v, "op://") {
-			return nil, nil, fmt.Errorf("bad --env %q (want NAME=op://...)", e)
+		if !ok || k == "" || !secretRef(v) {
+			return nil, nil, fmt.Errorf("bad --env %q (want NAME=op://... or NAME=local://...)", e)
 		}
 		vars[k] = v
 		if !slices.Contains(refs, v) {

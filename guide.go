@@ -50,6 +50,10 @@ Prefer opgate for several values at once: one approval instead of one per value.
       a Document item's file (e.g. an oauth2.txt); write it only to a private temp dir and delete it afterwards
   opgate status      pending requests, loaded keys and standing rules
 
+References that start with local:// (local://<vault>/<item>/<field>) are in opgate's local vault, not in 1Password;
+use them exactly as given, with the same commands. They always go to the owner's phone. Only the owner stores
+values there, on opgate's page: if one is missing, the request is refused; tell the user.
+
 Rules:
 - The reason is what the owner reads on a small screen: one sentence, concrete (the action and the target), e.g.
   "Create the DNS record www.example.com -> Cloudflare Pages". No secrets in the reason.

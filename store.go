@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
 
@@ -20,7 +18,7 @@ import (
 const keychainAccount = "service-account-token"
 
 func loadToken() (string, error) {
-	b, err := kcStore.load(keychainAccount)
+	b, err := newSecretBox().Load(keychainAccount)
 	if err != nil {
 		return "", fmt.Errorf("keychain: %w", err)
 	}
@@ -30,38 +28,7 @@ func loadToken() (string, error) {
 	return string(b), nil
 }
 
-func storeToken(token string) error { return kcStore.save(keychainAccount, []byte(token)) }
-
-// bootstrap reads the service account token with the owner's own 1Password (Touch ID) and stores it.
-func bootstrap(ctx context.Context, ref string) error {
-	if !strings.HasPrefix(ref, "op://") {
-		return errors.New("usage: opgate bootstrap op://<vault>/<item>/<field>")
-	}
-	// always 1Password's own CLI, checked: a wrapper there (or $OPGATE_REAL_OP) would see the token
-	const op = "/opt/homebrew/bin/op"
-	if err := exec.CommandContext(ctx, "codesign", "--verify", "-R=anchor apple generic and certificate leaf[subject.OU] = \"2BUA8C4S2C\"", op).Run(); err != nil {
-		return fmt.Errorf("%s is not 1Password's signed op: %w", op, err)
-	}
-	cmd := exec.CommandContext(ctx, op, "read", "--no-newline", ref)
-	cmd.Stderr = os.Stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("op read: %w", err)
-	}
-	tok := strings.TrimSpace(string(out))
-	if !strings.HasPrefix(tok, "ops_") {
-		return errors.New("that is not a service account token (expected ops_...)")
-	}
-	if err := storeToken(tok); err != nil {
-		return err
-	}
-	// check it works before saying so
-	s := &opStore{}
-	if _, err := s.client(context.Background()); err != nil {
-		return fmt.Errorf("stored, but the token doesn't work: %w", err)
-	}
-	return nil
-}
+func storeToken(token string) error { return newSecretBox().Save(keychainAccount, []byte(token)) }
 
 // opStore resolves references with the service account (1Password SDK, token never leaves this process).
 type opStore struct {

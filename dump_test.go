@@ -154,3 +154,33 @@ func TestDumpSettings(t *testing.T) {
 	page = strings.Replace(page, `<script src="/app.js"></script>`, "<script>"+string(js)+"</script>", 1)
 	os.WriteFile(out+"-settings.html", []byte(page), 0o644)
 }
+
+// TestDumpVault writes the local vault page, locked and unlocked with two values, and a request for a local value.
+func TestDumpVault(t *testing.T) {
+	out := os.Getenv("OPGATE_DUMP")
+	if out == "" {
+		t.Skip("set OPGATE_DUMP")
+	}
+	e, s := vaultEnv(t)
+	a := newAuthenticator("approve.example")
+	e.enroll(a)
+	for _, ref := range []string{"local://home/Backup bucket (S3)/access key id", "local://home/Backup bucket (S3)/secret access key", "local://lab/Printer/admin password"} {
+		mustPut(t, s, ref, "example")
+		e.b.logVault(ref, "stored")
+	}
+	r := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"local://home/Backup bucket (S3)/access key id", "local://home/Backup bucket (S3)/secret access key"},
+		Reason: "Copy last night's photo backup to the S3 bucket", Cwd: "/Users/me/Development/homelab"}, claudeChain...)
+	css, _ := web.ReadFile("web/app.css")
+	inline := func(p string) []byte {
+		return bytes.Replace([]byte(p), []byte(`<link rel="stylesheet" href="/app.css">`), []byte("<style>"+string(css)+"</style>"), 1)
+	}
+	_, locked := e.getPage("/vault")
+	os.WriteFile(out+"-vault-locked.html", inline(locked), 0o644)
+	_, _, cookies := e.unlock(a, 0x05)
+	_, open := e.getPage("/vault", cookies...)
+	os.WriteFile(out+"-vault.html", inline(open), 0o644)
+	_, req := e.getPage("/r/" + r.ID)
+	os.WriteFile(out+"-vault-request.html", inline(req), 0o644)
+	_, hist := e.getPage("/", cookies...) // the history lists the vault changes
+	os.WriteFile(out+"-vault-history.html", inline(hist), 0o644)
+}

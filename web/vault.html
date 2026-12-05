@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f5f5f2" media="(prefers-color-scheme: light)">
+<title>Local vault · opgate</title>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+</head>
+<body class="k-secrets history overview settings">
+<div class="page"><div class="card"><div class="main" id="vault">
+  <div class="top"><a class="brand" href="/" title="Overview"><span class="mark"><img src="/favicon.svg" alt=""></span>opgate <span class="hlink">· overview</span></a>
+    <a class="timer navlink" href="/#history">History →</a></div>
+
+  <h1 class="ptitle">Local vault</h1>
+  <p class="note">Secrets that aren't in 1Password. Agents ask for them as <code>local://&lt;vault&gt;/&lt;item&gt;/&lt;field&gt;</code>, and each request needs your approval like any other. Values are entered only here and never shown again.</p>
+
+  <div class="lockbar" id="lockbar">
+    {{if .Unlocked}}<span>Changes unlocked until {{.UnlockedUntil}}</span><button type="button" class="minibtn" id="lock">Lock</button>
+    {{else}}<span>Changes need your passkey (10 minutes)</span><button type="button" class="minibtn ok" id="unlock">Unlock with passkey</button>{{end}}
+  </div>
+  <div id="msg" role="status"></div>
+  {{if .Err}}<p class="note bad">The local vault can't be used: {{.Err}}. Requests for local:// references are refused until then; 1Password references still work.</p>{{end}}
+
+  <h2 class="sec">Stored</h2>
+  {{if .Items}}{{range .Items}}<section class="dev vitem" data-ref="{{.Ref}}">
+    <div class="devhead">
+      <div><div class="what">{{.Item}} <span class="t">· {{.Field}}</span></div>
+        <div class="t">{{.Vault}} · changed {{.Changed}}</div>
+        <code class="vref">{{.Ref}}</code></div>
+      <div class="acts">
+        <button type="button" class="minibtn vreplace"{{if not $.Unlocked}} disabled{{end}}>Replace</button>
+        <button type="button" class="minibtn revoke vdelete"{{if not $.Unlocked}} disabled{{end}}>Delete</button>
+      </div>
+    </div>
+  </section>{{end}}
+  {{else}}{{if not .Err}}<p class="note">Nothing stored yet.</p>{{end}}{{end}}
+
+  <h2 class="sec" id="vformtitle">Store a value</h2>
+  <form class="vform" id="vform" autocomplete="off">
+    <div class="vnames">
+      <label>Vault<input name="vault" required maxlength="100" placeholder="home"{{if not .Unlocked}} disabled{{end}}></label>
+      <label>Item<input name="item" required maxlength="100" placeholder="Backup bucket"{{if not .Unlocked}} disabled{{end}}></label>
+      <label>Field<input name="field" required maxlength="100" placeholder="token"{{if not .Unlocked}} disabled{{end}}></label>
+    </div>
+    <label>Value<textarea name="value" required rows="3" spellcheck="false" autocapitalize="off" autocorrect="off"{{if not .Unlocked}} disabled{{end}}></textarea></label>
+    <div class="acts"><button type="submit" class="minibtn ok"{{if not .Unlocked}} disabled{{end}}>Store</button></div>
+  </form>
+
+  <p class="note foot">opgate v{{.Version}} · values are sealed in a file whose key is in opgate's keychain item, so agents can't read or change them. Every change is in the history, by name only.</p>
+</div></div></div>
+<script src="/app.js"></script>

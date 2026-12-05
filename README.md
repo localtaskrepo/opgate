@@ -65,6 +65,17 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   rules", every run by default). Revoke on that notice or its page stops a run in progress (Revoke returns only
   after it ended) and pauses the rule until opgate restarts, and both say so; delete it from the control item to end
   it for good. `opgate status`, `opgate guide` and `opgate creds` list the rules.
+- **Local vault** (`local://<vault>/<item>/<field>`): secrets that aren't in 1Password, asked for exactly like
+  `op://` references (`read`, `run --env`, `run --proxy`, `ssh-add`, env files in `op run`) and approved the same
+  way; they always go to the phone, as only the service has them (an `op run` whose env files or environment hold
+  one goes through opgate in every mode, `touchid` included). The owner enters values on the page's **Local
+  vault** (`/vault`) after the passkey unlock, never through the CLI or a file; the page lists names and change
+  dates only, never a value, and each store, replace and delete is in the audit log by reference. The values are
+  one file, `~/.config/opgate/vault.sealed` (`vault_file`), sealed with AES-256-GCM under a random key in the
+  build's keychain item, which also holds the file's version: a file that doesn't authenticate, an older copy or a
+  missing file is refused as damaged until it is restored, which stops `local://` requests only. Names are exact
+  (case included), up to 100 characters, without `/`; values up to 64 KB of text. A request for a value that isn't
+  stored is refused before anyone is asked.
 - **Activity and revoking.** Every use of a grant or key updates one notice. Revoke on the notice or page ends a
   grant or unloads a key; the overview page lists open requests, live grants and loaded keys, and the history.
 - **Credential map** (optional, `opgate creds`): checks a registry of credentials (where stored, who uses them,
@@ -237,7 +248,8 @@ keychain and checks the same list.
 - `~/Library/Logs/opgate/opgate.log`: the service log; `audit.jsonl` next to it: every request, decision and key use
   (no values).
 - `~/.config/opgate/`: `install.env` (build values), `config.json` (timing), `mode`, `creds-latest.json` (the last
-  credential check).
+  credential check), `vault.sealed` (the local vault; back it up: without it, and the keychain item with its key,
+  the values are gone).
 - Uninstall: point `IdentityAgent` and `gpg.ssh.program` back to what they were and take `~/.local/opgate/bin` off
   `PATH`, then:
 
@@ -275,6 +287,10 @@ The registry is a report only and never feeds approvals.
   verification all fail).
 - Lint: `golangci-lint run ./...` (config `.golangci.yml`); `golangci-lint fmt` fixes formatting.
 - CI: `.github/workflows/ci.yml` builds, tests and lints on a macOS runner.
+- Platforms: only macOS builds today. What a port to Linux or Windows has to provide is behind small seams in
+  `_darwin.go` (and `_unix.go`) files, listed in `platform.go`: the caller's process details, the secret box (the
+  keychain item), presence at the computer, the service manager, the request socket, the paths of `op` and the
+  logs, the macOS-only commands and the handover check. `GOOS=linux go build -gcflags=-e .` lists what is missing.
 - Sample pages to look at: `OPGATE_DUMP=<path prefix> go test -run TestDump .` writes the approval, overview and
   settings pages as `<path prefix>-<name>.html`.
 

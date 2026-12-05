@@ -38,22 +38,14 @@ type clientMsg struct {
 	Status  any     `json:"status,omitempty"`
 }
 
-// serveSocket handles client requests on the unix socket.
+// serveSocket handles client requests on the request socket (listenRequests).
 func (b *Broker) serveSocket(path string) error {
-	os.Remove(path)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	l, err := listenRequests(path)
 	if err != nil {
 		return err
 	}
-	if err := os.Chmod(path, 0o600); err != nil {
-		l.Close()
-		return err
-	}
 	for {
-		c, err := l.AcceptUnix()
+		c, err := l.Accept()
 		if err != nil {
 			return err
 		}
@@ -61,7 +53,7 @@ func (b *Broker) serveSocket(path string) error {
 	}
 }
 
-func (b *Broker) handleClient(c *net.UnixConn) {
+func (b *Broker) handleClient(c net.Conn) {
 	defer c.Close()
 	enc := json.NewEncoder(c)
 	// a failed write means the client hung up: there is nobody left to tell, and the read below ends the wait
@@ -109,17 +101,17 @@ func (b *Broker) handleClient(c *net.UnixConn) {
 		if rules := b.standingStatus(); len(rules) > 0 {
 			st["standing"] = rules
 		}
-		if item, since, ok := kcWait.waiting(); ok {
-			st["keychain"] = waitErr(item, since).Error()
-		} else if err := kcLocked.locked(); err != nil {
+		if err := secretBoxWaiting(); err != nil {
+			st["keychain"] = err.Error()
+		} else if err := secretBoxLocked(); err != nil {
 			st["keychain"] = err.Error()
 		}
 		send(clientMsg{Event: "status", Status: st})
 		return
 	}
 	// a request now would hang or reach nobody: say what opgate waits for
-	if item, since, ok := kcWait.waiting(); ok {
-		send(clientMsg{Event: "result", Result: &Result{Status: "error", Error: "opgate is " + waitErr(item, since).Error()}})
+	if err := secretBoxWaiting(); err != nil {
+		send(clientMsg{Event: "result", Result: &Result{Status: "error", Error: "opgate is " + err.Error()}})
 		return
 	}
 	r, err := b.SubmitProcs(in, peerProcs(c))
@@ -177,6 +169,7 @@ func (b *Broker) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /project-icon/{file}", projectIcons.serve)
 	b.settingsRoutes(mux)
+	b.vaultRoutes(mux)
 	mux.HandleFunc("GET /r/{id}", func(w http.ResponseWriter, req *http.Request) {
 		go_ := req.URL.Query().Get("go")
 		if go_ != "approve" && go_ != "deny" {
@@ -488,7 +481,7 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 func (b *Broker) autoload(ctx context.Context) {
 	raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/autoload")
 	if err != nil {
-		if !errors.Is(err, errKeychainLocked) { // logged once by kcLocked
+		if !secretBoxLockedErr(err) { // logged once already
 			log.Printf("autoload: %v", err)
 		}
 		return
@@ -535,14 +528,17 @@ func serve() error {
 	}
 	log.Printf("opgate %s starting", version)
 	keys := newAgent(cfg.UpstreamAgent)
-	pusher := &webPusher{blobs: keychainBlobs{}, client: &http.Client{Timeout: pushSendTimeout}, subject: cfg.PublicURL}
-	notify := newNotifyRouter(cfg.PublicURL, keychainBlobs{}, pusher)
-	b, err := newBroker(cfg, &opStore{}, notify, keys, &Audit{path: cfg.AuditLog})
+	box := newSecretBox()
+	pusher := &webPusher{blobs: box, client: &http.Client{Timeout: pushSendTimeout}, subject: cfg.PublicURL}
+	notify := newNotifyRouter(cfg.PublicURL, box, pusher)
+	vault := newLocalStore(cfg.VaultFile, box)
+	b, err := newBroker(cfg, schemeStores{"op://": &opStore{}, localScheme: vault}, notify, keys, &Audit{path: cfg.AuditLog})
 	if err != nil {
 		return err
 	}
+	b.vault = vault
 	b.push = notify
-	b.kcSnapshot = kcStore.snapshot
+	b.kcSnapshot = secretBoxSnapshot
 	b.passkeyCache = time.Minute
 	b.stCacheFor, b.stDir = 10*time.Minute, filepath.Join(filepath.Dir(cfg.AuditLog), "standing")
 	keys.OnUse = b.keyUsed
@@ -556,7 +552,7 @@ func serve() error {
 			b.autoload(ctx)
 			cancel()
 			if len(keys.Keys()) == 0 {
-				if kcLocked.locked() != nil {
+				if secretBoxLocked() != nil {
 					wait = 30 * time.Second // load the keys soon after the Mac is unlocked
 				}
 				time.Sleep(wait)
@@ -578,8 +574,7 @@ func serve() error {
 		if _, err := pusher.PublicKey(); err != nil { // creates the VAPID key on the first start
 			log.Printf("web push: %v", err)
 		}
-		kcStore.prune() // older builds' items, once this build has its own
-
+		secretBoxTidy() // older builds' items, once this build has its own
 	}()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)

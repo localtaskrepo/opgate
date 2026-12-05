@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -67,8 +67,7 @@ func opRead(ctx context.Context, cfg Config, refs []string) (map[string]string, 
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		// on timeout kill op and anything it started, and don't wait for pipes they still hold
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		killGroupOnCancel(cmd)
 		cmd.WaitDelay = time.Second
 		if err := cmd.Run(); err != nil {
 			if ctx.Err() != nil {
@@ -133,10 +132,7 @@ func present(cfg Config) (bool, string) {
 	return ownerAtMac(cfg.AwayIdle.Duration)
 }
 
-func serviceUp(cfg Config) bool {
-	st, err := os.Stat(cfg.Socket)
-	return err == nil && st.Mode()&os.ModeSocket != 0
-}
+func serviceUp(cfg Config) bool { return requestsUp(cfg.Socket) }
 
 // resolve fetches refs the way the mode says. Every route change is told on stderr, so the agent (and the log of
 // its session) can see where the secret came from.
@@ -144,6 +140,12 @@ func resolve(cfg Config, refs []string, reason, cwd string) (map[string]string, 
 	mode, up := currentMode(), serviceUp(cfg)
 	// why the phone is asked: told once the broker has taken the request, not before it refuses it
 	note := ""
+	if slices.ContainsFunc(refs, isLocalRef) { // only the service has the local vault: always the phone
+		if !up {
+			return nil, fmt.Errorf("local:// references need the opgate service, which isn't reachable: %s", serviceHint())
+		}
+		mode = ModePhone
+	}
 	if mode != ModeTouchID && !up { // nobody to ask on the phone: 1Password is the only route
 		fmt.Fprintln(os.Stderr, "opgate: service not running, using 1Password instead")
 		mode = ModeTouchID

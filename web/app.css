@@ -415,3 +415,16 @@ body.locked .catrow .seg label { cursor: default; }
 .pager #count { color: var(--faint); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
 .pager .minibtn { width: 44px; padding: 6px 0; font-size: 17px; line-height: 1; }
 @media (min-width: 640px) { .hfilters { grid-template-columns: repeat(4, auto); justify-content: start; } }
+
+/* Local vault page: names only, a form to store a value */
+.vref { display: block; margin-top: 4px; color: var(--faint); font: 12px var(--mono); overflow-wrap: anywhere; }
+.vitem { padding-bottom: 12px; }
+.vform { display: grid; gap: 10px; }
+.vnames { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+@media (max-width: 520px) { .vnames { grid-template-columns: 1fr; } }
+.vform label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.vform input, .vform textarea { font: 15px var(--sans); color: var(--fg); background: var(--surface-2); border: 1px solid var(--line);
+  border-radius: 11px; padding: 8px 11px; min-width: 0; }
+.vform textarea { font: 13px var(--mono); resize: vertical; -webkit-text-security: disc; }
+.vform input:disabled, .vform textarea:disabled { opacity: .5; }
+.vform .acts { display: flex; justify-content: flex-end; }

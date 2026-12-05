@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -439,9 +438,8 @@ func (b *Broker) execStanding(run context.Context, rule standingRule, o *standin
 	cmd.Env = []string{"PATH=" + standingPath, "HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8"}
 	cmd.Stdin = strings.NewReader(in.String())
 	out := capped{max: standingMaxOutput}
-	cmd.Stdout = &out // Stderr stays nil: /dev/null, so no diagnostic can carry a value into a file agents read
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // the script's children too
+	cmd.Stdout = &out      // Stderr stays nil: /dev/null, so no diagnostic can carry a value into a file agents read
+	killGroupOnCancel(cmd) // the script's children too
 	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil { // also when Revoke came first: Start checks ctx
 		srcW.Close()

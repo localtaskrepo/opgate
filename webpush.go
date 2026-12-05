@@ -29,8 +29,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/keybase/go-keychain"
 )
 
 var b64u = base64.RawURLEncoding
@@ -262,48 +260,4 @@ func pushHostAllowed(endpoint string) bool {
 type blobStore interface {
 	Load(name string) ([]byte, error) // nil, nil: not stored yet
 	Save(name string, b []byte) error
-}
-
-// keychainBlobs stores them as generic passwords created by opgate (only this binary reads them without a dialog).
-type keychainBlobs struct{}
-
-func (keychainBlobs) Load(name string) ([]byte, error) { return kcStore.load(name) }
-
-func (keychainBlobs) Save(name string, b []byte) error { return kcStore.save(name, b) }
-
-func keychainLoad(name string) ([]byte, error) {
-	q := keychain.NewItem()
-	q.SetSecClass(keychain.SecClassGenericPassword)
-	q.SetService(appID)
-	q.SetAccount(name)
-	q.SetMatchLimit(keychain.MatchLimitOne)
-	q.SetReturnData(true)
-	res, err := keychain.QueryItem(q)
-	if err != nil {
-		return nil, fmt.Errorf("keychain: %w", err)
-	}
-	if len(res) == 0 {
-		return nil, nil
-	}
-	return res[0].Data, nil
-}
-
-func keychainSave(name string, b []byte) error {
-	it := keychain.NewGenericPassword(appID, name, "opgate "+name, b, "")
-	it.SetSynchronizable(keychain.SynchronizableNo)
-	it.SetAccessible(keychain.AccessibleAfterFirstUnlockThisDeviceOnly)
-	err := keychain.AddItem(it)
-	if errors.Is(err, keychain.ErrorDuplicateItem) {
-		q := keychain.NewItem()
-		q.SetSecClass(keychain.SecClassGenericPassword)
-		q.SetService(appID)
-		q.SetAccount(name)
-		u := keychain.NewItem()
-		u.SetData(b)
-		err = keychain.UpdateItem(q, u)
-	}
-	if err != nil {
-		return fmt.Errorf("keychain: %w", err)
-	}
-	return nil
 }

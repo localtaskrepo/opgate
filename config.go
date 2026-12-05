@@ -37,6 +37,7 @@ type Config struct {
 	RPID          string   `json:"rp_id"`          // WebAuthn relying party ID
 	ControlItem   string   `json:"control_item"`
 	AuditLog      string   `json:"audit_log"`
+	VaultFile     string   `json:"vault_file"`  // the local vault (local:// references), sealed; its key is in the secret box
 	PendingTTL    Duration `json:"pending_ttl"` // how long a request waits for a decision
 	MaxSSHTTL     Duration `json:"max_ssh_ttl"`
 	MaxPerHour    int      `json:"max_per_hour"`
@@ -77,17 +78,18 @@ func defaultConfig() Config {
 	return Config{
 		Socket:        home(".config/opgate/opgate.sock"),
 		AgentSocket:   home(".ssh/opgate-agent.sock"),
-		UpstreamAgent: home("Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"),
+		UpstreamAgent: defaultUpstreamAgent(),
 		Listen:        listenAddr(allowFrom),
 		AllowFrom:     append(strings.FieldsFunc(allowFrom, func(r rune) bool { return r == ',' || r == ' ' }), "127.0.0.1", "::1"),
 		PublicURL:     publicURL,
 		RPID:          rpID,
 		ControlItem:   controlItem,
-		AuditLog:      home("Library/Logs/opgate/audit.jsonl"),
+		AuditLog:      defaultAuditLog(),
+		VaultFile:     home(".config/opgate/vault.sealed"),
 		PendingTTL:    Duration{10 * time.Minute},
 		MaxSSHTTL:     Duration{4 * time.Hour},
 		MaxPerHour:    30,
-		RealOp:        "/opt/homebrew/bin/op",
+		RealOp:        defaultRealOp,
 		OpTimeout:     Duration{30 * time.Second},
 		AwayIdle:      Duration{2 * time.Minute},
 	}

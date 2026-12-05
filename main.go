@@ -7,7 +7,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,10 +17,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"time"
 )
 
-const version = "0.27.0"
+const version = "0.28.0"
 
 const usage = `opgate: phone-approved 1Password access for agents
 
@@ -73,7 +71,7 @@ func main() {
 	fresh := fs.Bool("fresh", false, "keychain-check: from a new process, without waiting for a prompt")
 	proxied := fs.Bool("proxy", false, "run: keep the values in opgate and add them to requests to --host (proxy.go)")
 	var envs, hosts, headers envFlags
-	fs.Var(&envs, "env", "run: VAR=op://... (repeatable)")
+	fs.Var(&envs, "env", "run: VAR=op://... or VAR=local://... (repeatable)")
 	fs.Var(&hosts, "host", "ssh-add: the only host the key may sign for (ssh config name; its keys from known_hosts); "+
 		"run --proxy: a host the values may go to (repeatable; *.example.com for subdomains)")
 	fs.Var(&headers, "header", "run --proxy: a request header the value goes in (repeatable; default Authorization)")
@@ -90,19 +88,11 @@ func main() {
 	switch cmd {
 	case "serve":
 		err = serve()
-	case "bootstrap":
-		if fs.NArg() != 1 {
-			err = errors.New("usage: opgate bootstrap op://<vault>/<item>/<field>")
-			break
-		}
-		if err = bootstrap(context.Background(), fs.Arg(0)); err == nil {
-			fmt.Println("opgate: service account token stored in the keychain and working")
-		}
 	case "read":
 		var vals map[string]string
 		cfg, _ := loadConfig()
 		if fs.NArg() == 0 {
-			err = errors.New("usage: opgate read --reason TEXT op://<vault>/<item>/<field> [more references]")
+			err = errors.New("usage: opgate read --reason TEXT op://<vault>/<item>/<field> | local://<vault>/<item>/<field> [more references]")
 			break
 		}
 		vals, err = resolve(cfg, fs.Args(), *reason, cwd)
@@ -143,22 +133,6 @@ func main() {
 			fmt.Println(string(res.Payload))
 			fmt.Fprintln(os.Stderr, "opgate: add this object to the JSON list in the \"passkeys\" field of 1Password item "+controlItem)
 		}
-	case "handover":
-		if err = handover(cwd); errors.Is(err, errNoHandover) {
-			fmt.Fprintln(os.Stderr, "opgate:", err)
-			os.Exit(3) // install.sh asks at the Mac instead
-		}
-		if err == nil {
-			fmt.Println("opgate: this build has its own keychain item")
-		}
-	case "keychain-check":
-		kcWait.timeout = 2 * time.Minute // at the Mac: time to answer the prompt
-		if *fresh {
-			kcWait.timeout = 5 * time.Second // allowed for good: no prompt, the read takes milliseconds
-		}
-		if err = keychainCheck(kcStore, *fresh); err == nil {
-			fmt.Println("opgate: this build reads its keychain item")
-		}
 	case "guide":
 		fmt.Print(guideText())
 		printStanding(os.Stdout)
@@ -174,8 +148,11 @@ func main() {
 	case "reload":
 		err = status("reload")
 	default:
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+		var ok bool
+		if ok, err = platformCommand(cmd, fs, *fresh, cwd); !ok {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "opgate:", err)
@@ -188,10 +165,9 @@ func dial() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: cfg.Socket, Net: "unix"})
+	c, err := dialRequests(cfg.Socket)
 	if err != nil {
-		return nil, fmt.Errorf("opgate service not reachable (%v): if `launchctl print gui/$(id -u)/%s` says running, "+
-			"see ~/Library/Logs/opgate/opgate.log; otherwise launchctl kickstart gui/$(id -u)/%s", err, appID, appID)
+		return nil, fmt.Errorf("opgate service not reachable (%w): %s", err, serviceHint())
 	}
 	return c, nil
 }
@@ -245,8 +221,8 @@ func run(envs []string, argv []string, reason, cwd string) error {
 	}
 	environ := os.Environ()
 	for _, e := range envs {
-		if k, v, ok := strings.Cut(e, "="); !ok || k == "" || !strings.HasPrefix(v, "op://") {
-			return fmt.Errorf("bad --env %q (want NAME=op://...)", e)
+		if k, v, ok := strings.Cut(e, "="); !ok || k == "" || !secretRef(v) {
+			return fmt.Errorf("bad --env %q (want NAME=op://... or NAME=local://...)", e)
 		}
 		environ = append(environ, e)
 	}

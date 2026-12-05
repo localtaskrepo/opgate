@@ -640,3 +640,48 @@ if (notify) {
     });
   });
 }
+
+// local vault page: store, replace and delete values (names and dates only come back; the value is never shown)
+if ($('vault')) {
+  const f = $('vform');
+  const el = n => f.elements.namedItem(n); // not f.item: forms have methods by such names
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = f.querySelector('button[type=submit]');
+    const ref = `local://${el('vault').value.trim()}/${el('item').value.trim()}/${el('field').value.trim()}`;
+    btn.disabled = true;
+    say('');
+    try {
+      const r = await post('/vault/put', { ref, value: el('value').value });
+      el('value').value = '';
+      say(`${r.status === 'replaced' ? 'Replaced' : 'Stored'} ${ref}.`);
+      location.reload();
+    } catch (err) {
+      say('Not stored: ' + err.message);
+      btn.disabled = false;
+    }
+  });
+  document.querySelectorAll('.vitem').forEach(sec => {
+    const ref = sec.dataset.ref;
+    sec.querySelector('.vreplace').addEventListener('click', () => {
+      const [vault, item, field] = ref.slice('local://'.length).split('/');
+      el('vault').value = vault;
+      el('item').value = item;
+      el('field').value = field;
+      $('vformtitle').textContent = 'Replace ' + ref;
+      el('value').focus();
+    });
+    const del = sec.querySelector('.vdelete');
+    del.addEventListener('click', async () => {
+      if (!confirm(`Delete ${ref}? Agents that use it will get nothing.`)) return;
+      del.disabled = true;
+      try {
+        await post('/vault/delete', { ref });
+        location.reload();
+      } catch (err) {
+        del.disabled = false;
+        say('Not deleted: ' + err.message);
+      }
+    });
+  });
+}

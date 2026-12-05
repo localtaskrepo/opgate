@@ -31,7 +31,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/tabwriter"
 	"time"
 )
@@ -500,8 +499,7 @@ func (pr *prober) command(ctx context.Context, p *Probe) Finding {
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	// own process group: on timeout the whole group is killed, so a child holding stdout can't keep us waiting
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	killGroupOnCancel(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	var out bytes.Buffer
 	cmd.Stdout = &out

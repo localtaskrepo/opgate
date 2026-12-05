@@ -80,9 +80,17 @@ func short(s string, n int) string {
 	return string(r[:cut]) + " …"
 }
 
+// refBody is a reference without its scheme (op:// or local://).
+func refBody(ref string) string {
+	if b, ok := strings.CutPrefix(ref, localScheme); ok {
+		return b
+	}
+	return strings.TrimPrefix(ref, "op://")
+}
+
 // friendlyItem is the item title of a reference without the "opgate " prefix: "router key".
 func friendlyItem(ref string) string {
-	p := strings.Split(strings.TrimPrefix(ref, "op://"), "/")
+	p := strings.Split(refBody(ref), "/")
 	if len(p) < 2 {
 		return ref
 	}

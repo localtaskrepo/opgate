@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -213,7 +212,7 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 		for _, u := range c.Uses {
 			if u.PID > 1 && !seen[u.PID] && procAlive(u.PID, u.Start) {
 				seen[u.PID] = true
-				if syscall.Kill(u.PID, syscall.SIGTERM) == nil {
+				if stopProcess(u.PID) == nil {
 					stopped++
 				}
 			}

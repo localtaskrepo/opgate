@@ -32,6 +32,11 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   binary. Changing them is a rebuild, and a rebuild needs that approval.
 - **Notification settings and the Web Push key** are in the same keychain item, so agents can't read or silence
   notices.
+- **The local vault's key and version** are in that keychain item too. The values (`local://` references) are a
+  file sealed with AES-256-GCM under that key, its version in the additional data: agents can't read the file or
+  change a value in it, and opgate refuses a file that doesn't authenticate, that is older than the version the
+  keychain item remembers, or that is missing once something was stored. Values are entered only on the page after
+  the passkey unlock; no command or file takes one in, and the page never shows one again.
 
 ## How an approval is authenticated
 
@@ -44,7 +49,8 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   approve. On a desktop, the passkey prompt starts by itself only with the one-time token from opgate's own push.
 - **The page** answers only its own host name and localhost, from localhost or the configured proxy addresses,
   refuses POSTs from any origin but its own pages and sends a strict Content-Security-Policy.
-- **Unlocking** the overview's details and changing notification settings use the same passkeys (10 minutes, an
+- **Unlocking** the overview's details, changing notification settings and storing, replacing or deleting local
+  vault values use the same passkeys (10 minutes, an
   HttpOnly, Secure, SameSite=Strict cookie held in memory) and are audited.
 - **Deny and Revoke need no passkey**: they only take access away.
 
@@ -86,6 +92,10 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   prints on stdout: that output is the agents'. Its stderr is discarded, so a careless diagnostic doesn't land in a
   file agents read.
 - The audit log and history are informational: any process of the user can write to them.
+- The local vault file is the user's: another process of the user can delete or damage it, or put an older copy
+  back. opgate then refuses every `local://` request until the owner restores the newest copy (a denial of service,
+  not a leak); `op://` requests are not affected. Losing both the file and the keychain item loses the values.
+  Values stored before a damage are only as safe as the place the owner keeps backups of the file.
 - The credential registry (`opgate creds`) is a report only; it never feeds approvals.
 - A host limit (`ssh-add --host`) holds only on connections ssh binds to a host (`session-bind@openssh.com`): a
   client that doesn't send the binding still gets signatures (logged as unbound), and the host's keys are only as

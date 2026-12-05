@@ -44,7 +44,7 @@ func opShim(cfg Config, args []string) int {
 		fmt.Fprintln(os.Stderr, "op (opgate):", err)
 		return 1
 	}
-	if currentMode() == ModeTouchID || len(args) == 0 {
+	if toRealOp(args, os.Environ(), currentMode()) {
 		return passthrough()
 	}
 	var err error
@@ -73,7 +73,11 @@ func opShim(cfg Config, args []string) int {
 	case args[0] == "run":
 		var p *runArgs
 		if p, err = parseRun(args[1:]); errors.Is(err, errUnsupported) {
-			return passthrough()
+			if !localRun(args[1:], os.Environ()) {
+				return passthrough()
+			}
+			err = errors.New("op run with local:// references takes only --env-file, --account and --no-masking " +
+				"before the command; or use opgate run --env NAME=local://<vault>/<item>/<field>")
 		} else if err == nil {
 			err = shimRun(cfg, p)
 		}
@@ -95,6 +99,38 @@ func evalPath(p string) string {
 }
 
 var errUnsupported = errors.New("unsupported flag")
+
+// toRealOp: the command goes to the real op unchanged (mode touchid, or no command). Not an op run whose
+// environment or env files hold a local:// reference: only opgate has the local vault, and the real op would hand
+// the command the reference itself as its value.
+func toRealOp(args, environ []string, mode string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	if args[0] == "run" && localRun(args[1:], environ) {
+		return false
+	}
+	return mode == ModeTouchID
+}
+
+// localRun: op run's arguments (after "run") name env files, or environ holds variables, with a local:// value.
+// Unknown flags are skipped, so a run opgate can't take over is still recognised (and refused, not passed on).
+func localRun(args, environ []string) bool {
+	var files []string
+	for i := 0; i < len(args) && args[i] != "--"; i++ {
+		if v, ok := flagValue(args, &i, "--env-file"); ok {
+			files = append(files, v)
+		}
+	}
+	errLocal := errors.New("local")
+	_, err := runEnv(environ, files, func(refs []string) (map[string]string, error) {
+		if slices.ContainsFunc(refs, isLocalRef) {
+			return nil, errLocal
+		}
+		return map[string]string{}, nil
+	})
+	return errors.Is(err, errLocal)
+}
 
 const awayHint = `op (opgate): nobody is at the Mac (%s), so 1Password can't ask for Touch ID, and %q isn't routed
 through opgate. For secrets use one of these (they go to the owner's phone):
@@ -370,7 +406,7 @@ func parseRun(args []string) (*runArgs, error) {
 	return p, nil
 }
 
-// runEnv builds the child environment: the current one plus env files, with every op:// value replaced by its
+// runEnv builds the child environment: the current one plus env files, with every op:// or local:// value replaced by its
 // secret (each name once, so the child can't see the reference instead of the value).
 func runEnv(environ []string, envFiles []string, resolveFn func(refs []string) (map[string]string, error)) ([]string, error) {
 	vars := map[string]string{}
@@ -407,7 +443,7 @@ func runEnv(environ []string, envFiles []string, resolveFn func(refs []string) (
 	}
 	var refs []string // each reference once: two variables may name the same one
 	for _, k := range order {
-		if v := vars[k]; strings.HasPrefix(v, "op://") && !slices.Contains(refs, v) {
+		if v := vars[k]; secretRef(v) && !slices.Contains(refs, v) {
 			refs = append(refs, v)
 		}
 	}
@@ -417,7 +453,7 @@ func runEnv(environ []string, envFiles []string, resolveFn func(refs []string) (
 			return nil, err
 		}
 		for _, k := range order {
-			if strings.HasPrefix(vars[k], "op://") {
+			if secretRef(vars[k]) {
 				vars[k] = vals[vars[k]]
 			}
 		}

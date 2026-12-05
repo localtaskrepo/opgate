@@ -41,7 +41,7 @@ func groupRefs(refs []string, withVault bool) []refView {
 	var out []refView
 	idx := map[string]int{}
 	for _, ref := range refs {
-		p := strings.SplitN(strings.TrimPrefix(ref, "op://"), "/", 3)
+		p := strings.SplitN(refBody(ref), "/", 3)
 		item, field, vlt := friendlyItem(ref), "", ""
 		if len(p) == 3 {
 			field = p[2]
@@ -49,7 +49,10 @@ func groupRefs(refs []string, withVault bool) []refView {
 		if strings.HasSuffix(ref, "?document") {
 			item, field = strings.TrimSuffix(item, "?document"), "document"
 		}
-		if withVault && len(p) > 0 && p[0] != vault() {
+		switch {
+		case isLocalRef(ref) && len(p) > 0: // always named: local items share no namespace with 1Password's
+			item, vlt = "local "+p[0]+" / "+item, "local "+p[0]
+		case withVault && len(p) > 0 && p[0] != vault():
 			item, vlt = p[0]+" / "+item, p[0]
 		}
 		if i, ok := idx[item]; ok {

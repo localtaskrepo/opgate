@@ -13,20 +13,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// KindHandover gives the keychain store to a new build of opgate.
-const KindHandover = "handover"
-
 // errNoHandover: no handover was asked for (opgate not running or before 0.23.0, a build that isn't signed with the
 // local signing identity); install.sh then asks at the Mac instead (keychain-check).
 var errNoHandover = errors.New("no running opgate can hand over its keychain store")
-
-var buildIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
 // handover is the new build's side: nothing to do when it has its own item already.
 func handover(cwd string) error {

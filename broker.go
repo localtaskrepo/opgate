@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,11 +21,11 @@ import (
 
 // Kinds of requests.
 const (
-	KindSecrets = "secrets" // release 1Password values to one command
-	KindSSH     = "ssh"     // load an ssh key into opgate's agent for a while
-	KindEnroll  = "enroll"  // register a passkey (the owner stores the result in 1Password)
-	KindRestore = "restore" // load a revoked autoloaded key again (created by the page, never by clients)
-	// KindHandover (handover.go): give the keychain store to a new build of opgate
+	KindSecrets  = "secrets"  // release 1Password values to one command
+	KindSSH      = "ssh"      // load an ssh key into opgate's agent for a while
+	KindEnroll   = "enroll"   // register a passkey (the owner stores the result in 1Password)
+	KindRestore  = "restore"  // load a revoked autoloaded key again (created by the page, never by clients)
+	KindHandover = "handover" // give the keychain store to a new build of opgate (handover_darwin.go)
 )
 
 // RequestIn is what a client asks for (over the unix socket).
@@ -75,7 +76,7 @@ type Result struct {
 	TTL     time.Duration     `json:"-"` // ssh: the duration the owner picked (0: the agent's)
 }
 
-// SecretStore resolves op:// references (the 1Password service account).
+// SecretStore resolves references: op:// (the 1Password service account), local:// (the local vault).
 type SecretStore interface {
 	Resolve(ctx context.Context, ref string) (string, error)
 	Check(ctx context.Context, ref string) error // the reference's vault and item are there (names only, no value)
@@ -127,7 +128,8 @@ type Broker struct {
 	audit  *Audit
 	now    func() time.Time
 
-	kcSnapshot func() (map[string][]byte, error) // the keychain store, for a handover (serve: kcStore.snapshot)
+	kcSnapshot func() (map[string][]byte, error) // the keychain store, for a handover (serve: secretBoxSnapshot)
+	vault      *localStore                       // the local vault's page (vaultpage.go); nil: no page
 
 	mu      sync.Mutex
 	pending map[string]*Request
@@ -165,6 +167,8 @@ type Broker struct {
 	factsStats statsView
 	factsAttn  []attnItem
 }
+
+var buildIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
 // maxReason keeps reasons readable on the phone and audit lines short.
 const maxReason = 1000
@@ -244,8 +248,8 @@ func (b *Broker) validate(in *RequestIn) error {
 		return fmt.Errorf("unknown kind %q", in.Kind)
 	}
 	for _, r := range in.Refs {
-		if !strings.HasPrefix(r, "op://") {
-			return fmt.Errorf("not a 1Password reference: %q", r)
+		if !secretRef(r) {
+			return fmt.Errorf("not a 1Password (op://) or local vault (local://) reference: %q", r)
 		}
 	}
 	if len(strings.TrimSpace(runsSuffix.ReplaceAllString(in.Reason, ""))) < 8 {
@@ -260,7 +264,7 @@ func (b *Broker) validate(in *RequestIn) error {
 // checkTimeout bounds checkRefs (all of a request's references).
 var checkTimeout = 30 * time.Second
 
-// checkRefs refuses references to items 1Password doesn't have, or that it can't check, before the owner is asked:
+// checkRefs refuses references to items 1Password (or the local vault) doesn't have, or that it can't check, before the owner is asked:
 // approving them would deliver nothing.
 func (b *Broker) checkRefs(in RequestIn) error {
 	if in.Kind != KindSecrets && in.Kind != KindSSH {
@@ -276,9 +280,9 @@ func (b *Broker) checkRefs(in RequestIn) error {
 			return fmt.Errorf("refused, nobody was asked: %s: %w. Don't guess item names: use one the user or the repo's "+
 				"docs give (`opgate creds` lists the known credentials), or ask the user", ref, err)
 		case ctx.Err() != nil:
-			return fmt.Errorf("refused, nobody was asked: 1Password didn't answer in time when checking %s; tell the user", ref)
+			return fmt.Errorf("refused, nobody was asked: %s didn't answer in time when checking %s; tell the user", storeName(ref), ref)
 		case err != nil:
-			return fmt.Errorf("refused, nobody was asked: checking %s in 1Password failed: %w; tell the user", ref, err)
+			return fmt.Errorf("refused, nobody was asked: checking %s in %s failed: %w; tell the user", ref, storeName(ref), err)
 		}
 	}
 	return nil

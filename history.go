@@ -156,6 +156,13 @@ func (b *Broker) history(limit int) []HistItem {
 			it := base
 			it.Type, it.Status, it.Title, it.Reason = "settings", "changed", "Notifications", l.Reason
 			items = append(items, &it)
+		case "vault-changed":
+			it := base
+			it.Type, it.Status, it.Title = "settings", "changed", "Local vault"
+			if len(l.Refs) > 0 {
+				it.Reason = l.Reason + " " + l.Refs[0]
+			}
+			items = append(items, &it)
 		case "unlocked":
 			it := base
 			it.Type, it.Status, it.By, it.Title = "view", "approved", l.By, "Credential details"
