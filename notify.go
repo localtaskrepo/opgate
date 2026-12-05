@@ -42,7 +42,7 @@ func groupRefs(refs []string, withVault bool) []refView {
 	idx := map[string]int{}
 	for _, ref := range refs {
 		p := strings.SplitN(strings.TrimPrefix(ref, "op://"), "/", 3)
-		item, field := friendlyItem(ref), ""
+		item, field, vlt := friendlyItem(ref), "", ""
 		if len(p) == 3 {
 			field = p[2]
 		}
@@ -50,14 +50,14 @@ func groupRefs(refs []string, withVault bool) []refView {
 			item, field = strings.TrimSuffix(item, "?document"), "document"
 		}
 		if withVault && len(p) > 0 && p[0] != vault() {
-			item = p[0] + " / " + item
+			item, vlt = p[0]+" / "+item, p[0]
 		}
 		if i, ok := idx[item]; ok {
 			out[i].Field += ", " + field
 			continue
 		}
 		idx[item] = len(out)
-		out = append(out, refView{Item: item, Field: field})
+		out = append(out, refView{Item: item, Field: field, Vault: vlt})
 	}
 	return out
 }

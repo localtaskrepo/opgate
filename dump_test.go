@@ -14,7 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// TestDumpPage writes rendered approval pages (ssh, secrets, proxied secrets) with the stylesheet inlined to
+// TestDumpPage writes rendered approval pages (ssh, secrets, proxied secrets, one ref outside the agents' vault) with the stylesheet inlined to
 // $OPGATE_DUMP (manual visual check; skipped otherwise).
 func TestDumpPage(t *testing.T) {
 	out := os.Getenv("OPGATE_DUMP")
@@ -42,10 +42,13 @@ func TestDumpPage(t *testing.T) {
 		Reason: strings.Repeat("Run the end-to-end checkout test against the sandbox, then send the receipt mail through the relay to check the template renders. ", 3),
 		Cwd:    "/Users/me/Development/acme-shop/services/checkout/integration-tests/sandbox"},
 		"opgate run", "/usr/bin/env node --test test/e2e/checkout-with-receipt-mail.test.mjs --reporter spec --timeout 120000 && python3 scripts/check_receipt.py --inbox sandbox --wait 60", claudeChain[1], claudeChain[2], claudeChain[3])
+	// one ref from a vault other than the agents' vault (invented vault name)
+	vr := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Private/Cloudflare DNS token/credential"},
+		Reason: "List the zones to check the DNS record for www.example.com", Cwd: "/Users/me/Development/acme-shop"}, claudeChain...)
 	en, _ := e.b.Submit(RequestIn{Kind: KindEnroll, Name: "phone"}, nil)
 	css, _ := web.ReadFile("web/app.css")
 	pages := map[string]string{"ssh": "/r/" + r.ID, "secrets": "/r/" + sec.ID, "proxy": "/r/" + px.ID, "host": "/r/" + hr.ID,
-		"long": "/r/" + long.ID, "enroll": "/enroll/" + en.ID + "?k=" + en.enrollKey, "gone": "/r/unknown"}
+		"long": "/r/" + long.ID, "vault": "/r/" + vr.ID, "enroll": "/enroll/" + en.ID + "?k=" + en.enrollKey, "gone": "/r/unknown"}
 	for name, u := range pages {
 		_, page := e.getPage(u)
 		page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)

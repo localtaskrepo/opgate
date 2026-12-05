@@ -390,7 +390,7 @@ func (b *Broker) handler() http.Handler {
 	})
 }
 
-type refView struct{ Item, Field string }
+type refView struct{ Item, Field, Vault string } // Vault: set outside the agents' vault
 
 type activityData struct {
 	Found                bool

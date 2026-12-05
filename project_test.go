@@ -238,3 +238,12 @@ func TestClientFolderNotShownAsChecked(t *testing.T) {
 		t.Error("the client's folder is shown with what macOS tells")
 	}
 }
+
+// A single ref from a vault other than the agents' vault keeps its vault on the approval page: the title doesn't name it.
+func TestSingleRefShowsItsVault(t *testing.T) {
+	e := newEnv(t)
+	r := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Private/Cloudflare/credential"}, Reason: "list the zones to check DNS"})
+	if _, page := e.getPage("/r/" + r.ID); !strings.Contains(page, "Private") {
+		t.Error("the vault of a single ref outside the agents' vault is not on the page")
+	}
+}
