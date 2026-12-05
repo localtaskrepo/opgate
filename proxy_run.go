@@ -140,7 +140,7 @@ func proxyEnv(environ []string, vars map[string]string, g *ProxyGrant, dir strin
 		}
 		set[name] = ph
 	}
-	out := make([]string, 0, len(environ)+len(set))
+	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
 		if k, _, _ := strings.Cut(kv, "="); set[k] == "" {
 			out = append(out, kv)
