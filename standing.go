@@ -46,10 +46,12 @@ type standingRule struct {
 	sched *schedule
 }
 
-// schedule is a weekly run time in the Mac's local time: days (Sunday = 0) and minutes since midnight.
+// schedule is a weekly run time in the Mac's local time: days (Sunday = 0) and minutes since midnight, or with
+// hourly, the minute past each hour.
 type schedule struct {
-	days [7]bool
-	at   int
+	days   [7]bool
+	at     int
+	hourly bool
 }
 
 var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
@@ -57,11 +59,12 @@ var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 // standingCatchUp is how late a run may start (the Mac was asleep or opgate not running at the rule's time).
 const standingCatchUp = 2 * time.Hour
 
-// parseSchedule reads "Mon-Fri 07:45", "Sat,Sun 10:00" or "07:45" (every day).
+// parseSchedule reads "Mon-Fri 07:45", "Sat,Sun 10:00" or "07:45" (every day), and hourly: ":15" (minute 15 of
+// every hour), "Mon-Fri :15" or "hourly" (same as ":00").
 func parseSchedule(s string) (*schedule, error) {
 	f := strings.Fields(s)
 	if len(f) == 0 || len(f) > 2 {
-		return nil, fmt.Errorf("at %q: want \"Mon-Fri 07:45\"", s)
+		return nil, fmt.Errorf("at %q: want \"Mon-Fri 07:45\" or \":15\" (every hour)", s)
 	}
 	sc := &schedule{}
 	if len(f) == 1 {
@@ -86,19 +89,39 @@ func parseSchedule(s string) (*schedule, error) {
 			}
 		}
 	}
-	t, err := time.Parse("15:04", f[len(f)-1])
+	tm := f[len(f)-1]
+	if strings.EqualFold(tm, "hourly") {
+		tm = ":00"
+	}
+	if m, ok := strings.CutPrefix(tm, ":"); ok {
+		n, err := strconv.Atoi(m)
+		if err != nil || len(m) != 2 || n > 59 {
+			return nil, fmt.Errorf("at %q: not a minute: %q (:MM, every hour)", s, tm)
+		}
+		sc.at, sc.hourly = n, true
+		return sc, nil
+	}
+	t, err := time.Parse("15:04", tm)
 	if err != nil {
-		return nil, fmt.Errorf("at %q: not a time: %q (HH:MM)", s, f[len(f)-1])
+		return nil, fmt.Errorf("at %q: not a time: %q (HH:MM, or :MM for every hour)", s, tm)
 	}
 	sc.at = t.Hour()*60 + t.Minute()
 	return sc, nil
 }
 
 // due returns the scheduled time a run at now belongs to: today's, if today is a run day and now is at most
-// standingCatchUp after it.
+// standingCatchUp after it. Hourly, the latest one at or before now (a missed hour is not run again), if its day
+// is a run day.
 func (sc *schedule) due(now time.Time) (time.Time, bool) {
 	now = now.Local()
 	y, m, d := now.Date()
+	if sc.hourly {
+		slot := time.Date(y, m, d, now.Hour(), sc.at, 0, 0, time.Local)
+		if now.Before(slot) {
+			slot = slot.Add(-time.Hour)
+		}
+		return slot, sc.days[slot.Weekday()]
+	}
 	slot := time.Date(y, m, d, sc.at/60, sc.at%60, 0, 0, time.Local)
 	if !sc.days[now.Weekday()] || now.Before(slot) || now.Sub(slot) > standingCatchUp {
 		return time.Time{}, false
@@ -168,8 +191,12 @@ func (r *standingRule) check() error {
 
 // describe is one line for `opgate status`, `opgate guide` and `opgate creds`.
 func (r standingRule) describe(dir string) string {
-	return fmt.Sprintf("%s: opgate runs %s (sha256 %s…) %s (local time) with %s; outcome %s, report %s", r.Name,
-		r.Script, r.SHA256[:12], r.At, strings.Join(r.Refs, ", "), filepath.Join(dir, r.slug()+".json"),
+	when := "local time"
+	if r.sched != nil && r.sched.hourly {
+		when += ", every hour"
+	}
+	return fmt.Sprintf("%s: opgate runs %s (sha256 %s…) %s (%s) with %s; outcome %s, report %s", r.Name,
+		r.Script, r.SHA256[:12], r.At, when, strings.Join(r.Refs, ", "), filepath.Join(dir, r.slug()+".json"),
 		filepath.Join(dir, r.slug()+".out"))
 }
 

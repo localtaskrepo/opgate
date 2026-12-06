@@ -52,7 +52,24 @@ func TestParseSchedule(t *testing.T) {
 	} else if _, ok := sc.due(at(t, "2026-12-02 06:30")); !ok {
 		t.Error("every day: not due")
 	}
-	for _, bad := range []string{"", "Mon-Fri", "Mon-Frx 07:00", "Mon 7", "25:00", "Mon 07:00 08:00"} {
+	if sc, err := parseSchedule("Mon-Fri :15"); err != nil {
+		t.Error(err)
+	} else {
+		// the latest slot at or before now, also across midnight; its day must be a run day
+		for s, want := range map[string]string{"2026-11-30 07:15": "2026-11-30 07:15", "2026-11-30 08:14": "2026-11-30 07:15",
+			"2026-12-01 00:10": "2026-11-30 23:15", "2026-12-05 00:10": "2026-12-04 23:15", "2026-11-30 00:10": "",
+			"2026-12-05 09:30": ""} {
+			slot, ok := sc.due(at(t, s))
+			if ok != (want != "") || ok && !slot.Equal(at(t, want)) {
+				t.Errorf("hourly at %s: %v %v, want %q", s, slot, ok, want)
+			}
+		}
+	}
+	if sc, err := parseSchedule("hourly"); err != nil || !sc.hourly || sc.at != 0 || !sc.days[0] {
+		t.Errorf("hourly: %+v %v", sc, err)
+	}
+	for _, bad := range []string{"", "Mon-Fri", "Mon-Frx 07:00", "Mon 7", "25:00", "Mon 07:00 08:00", ":60", ":5",
+		"hourly :15", ":xx"} {
 		if _, err := parseSchedule(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -176,6 +193,27 @@ func TestStandingRuleRunsTheScript(t *testing.T) {
 	tick(e, "2026-12-05 07:50") // Saturday
 	if uses(e) != 2 {
 		t.Fatal("ran outside its schedule")
+	}
+}
+
+// An hourly rule runs once in each hour, at its minute, with no question on the phone.
+func TestStandingRuleRunsHourly(t *testing.T) {
+	e, script := standingEnv(t)
+	setRules(e, []map[string]any{{"name": "Ops review", "script": script, "sha256": fileSum(t, script),
+		"refs": []string{opsID, opsKey}, "at": ":15"}})
+	for _, s := range []string{"2026-12-06 09:15", "2026-12-06 09:40", "2026-12-06 10:14", "2026-12-06 10:15",
+		"2026-12-06 10:59", "2026-12-06 11:20"} {
+		tick(e, s)
+	}
+	if o, out := outcome(t, e); o.Exit != 0 || o.Error != "" || !o.Scheduled.Equal(at(t, "2026-12-06 11:15")) ||
+		!strings.HasPrefix(out, "id=review-agent keylen=10") {
+		t.Fatalf("outcome %+v, output %q", o, out)
+	}
+	if len(e.note.asked) != 0 || uses(e) != 3 {
+		t.Fatalf("notices: asked %v, done %v (want three runs, no question)", e.note.asked, e.note.done)
+	}
+	if st := e.b.standingStatus(); len(st) != 1 || !strings.Contains(st[0], ":15 (local time, every hour)") {
+		t.Errorf("status: %q", st)
 	}
 }
 

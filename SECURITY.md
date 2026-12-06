@@ -61,7 +61,7 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   example git signing).
 - **Proxied requests** (`run --proxy`): once approved, every HTTPS request the command sends to an approved host
   gets the value, without asking again, until the command exits (at most 4 h). Each is in the audit log.
-- **Standing rules** (the control item's `standing`): at the rule's time, opgate itself runs the rule's script, if it
+- **Standing rules** (the control item's `standing`): at the rule's time (daily or hourly), opgate itself runs the rule's script, if it
   still has the content hash the owner wrote down, with the rule's references on stdin. The interpreter its `#!` line
   names must be in `/bin` or `/usr/bin` and reads the checked bytes from a pipe, so no file agents can write is run. No
   request is ever approved by a rule: agents get the script's output, not the values, and can't start a run. Every

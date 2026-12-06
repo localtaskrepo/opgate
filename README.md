@@ -53,7 +53,7 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   Autoloaded keys have no host limit.
 - **Standing rules** (the control item's `standing` field): the owner approves once that opgate itself runs one
   script on a schedule with named secrets, for example a job that runs while the owner sleeps. At the rule's time (or
-  up to 2 h later, when the Mac was asleep) the service checks the file against the rule's SHA-256 and passes the
+  up to 2 h later, when the Mac was asleep; an hourly rule runs its latest missed hour once) the service checks the file against the rule's SHA-256 and passes the
   checked bytes through a pipe to the interpreter its `#!` line names, which must be in `/bin` or `/usr/bin` (at most
   one argument, e.g. `#!/bin/bash` or `#!/usr/bin/env python3`), so no file agents can write is run. The run gets no
   arguments, only `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `LANG` and an empty temporary folder as `HOME`, `TMPDIR` and
@@ -61,7 +61,7 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   (`scheduled`, `exit`, `error`) goes to `~/Library/Logs/opgate/standing/<name>.json`. Only a run that worked (exit
   0, no error) writes its stdout to `<name>.out` next to it; any other run removes the `.out`. A day without a run
   (revoked, or the Mac asleep past the catch-up) leaves the last `.out`, so readers check that the `.json` names
-  today's `scheduled` time with exit 0 and no `error` before they read it (as `opgate guide` says). Any process of the user can
+  today's `scheduled` time (this hour's for an hourly rule) with exit 0 and no `error` before they read it (as `opgate guide` says). Any process of the user can
   write that folder, so the files are for agents and tools; when a rule last ran is kept in opgate's secret box, so a
   planted `.json` doesn't skip a run, and the owner's record of a run is its notice and page. Output above 8 MB is an error, and so is a run longer than 15 min. Stderr is
   discarded, so a diagnostic can't carry a value into a file agents read. No request ever matches a rule, so agents
@@ -112,9 +112,10 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
     - `standing` (optional): a JSON list of standing rules, for example `[{"name": "Ops review", "script":
       "/Users/me/ops/review.sh", "sha256": "<shasum -a 256 of the script>", "refs": ["op://Agents/Ops
       token/credential"], "at": "Mon-Fri 07:45"}]`. `at` is the days and the time in the Mac's local time (only a
-      time: every day); the name gives the output's file name (letters and digits, `-` for the rest). A rule that
-      doesn't check out is left out and listed by `opgate status`; read again within 10 minutes of an edit, or at
-      once with `opgate reload`.
+      time: every day); `:MM` runs at minute MM of every hour (`":15"`, `"Mon-Fri :15"`; `"hourly"` is `":00"`).
+      The name gives the output's file name (letters and digits, `-` for the rest). A rule that doesn't check out is
+      left out and listed by `opgate status`; read again within 10 minutes of an edit, or at once with
+      `opgate reload`.
 - For approvals away from the Mac: an HTTPS name for the approval page and a reverse proxy for it (below). Without
   one, the page is only on `http://localhost:8742`.
 
