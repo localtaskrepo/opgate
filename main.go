@@ -121,7 +121,7 @@ func main() {
 		err = run(envs, fs.Args(), *reason, cwd)
 	case "ssh-add":
 		if fs.NArg() != 1 || len(hosts) > 1 {
-			err = errors.New("usage: opgate ssh-add [--ttl 1h] [--host NAME] --reason TEXT op://<vault>/<item>/<field>")
+			err = errors.New("usage: opgate ssh-add [--ttl 1h] [--host NAME] --reason TEXT op://<vault>/<item>/<field> | local://<vault>/<item>/<field>")
 			break
 		}
 		if _, err = request(RequestIn{Kind: KindSSH, Refs: fs.Args(), TTL: *ttl, Host: strings.Join(hosts, ""), Reason: *reason, Cwd: cwd}, ""); err == nil {

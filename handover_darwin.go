@@ -36,7 +36,7 @@ func handover(cwd string) error {
 	exe, _ := os.Executable()
 	in := RequestIn{Kind: KindHandover, Name: id, Cwd: cwd,
 		Reason: fmt.Sprintf("install opgate %s: the new build (%s, build %s) takes over the running opgate's keychain store "+
-			"(service account token, push key, settings), so it starts without a prompt at the Mac", version, shortHome(exe), id)}
+			"(service account token, push key, settings, local vault key), so it starts without a prompt at the Mac", version, shortHome(exe), id)}
 	c, err := dial()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errNoHandover, err)

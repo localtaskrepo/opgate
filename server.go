@@ -442,7 +442,7 @@ func (b *Broker) renderPage(w http.ResponseWriter, t *template.Template, r *Requ
 			d.ProxyHosts, d.ProxyHeaders = r.Proxy.Hosts, strings.Join(r.Proxy.Headers, ", ")
 		}
 		if r.Kind == KindHandover {
-			d.Refs = []refView{{Item: "opgate's keychain store", Field: "service account token, push key, settings"}}
+			d.Refs = []refView{{Item: "opgate's keychain store", Field: "service account token, push key, settings, local vault key"}}
 		}
 		d.Chain = slices.Clone(r.Caller)
 		if r.Kind == KindSSH {
