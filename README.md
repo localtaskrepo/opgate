@@ -193,7 +193,9 @@ At the Mac, signed in as the user opgate runs for:
    ⋮ > Install app; opgate is tested with Chrome. On an iPhone, web push needs the page added from Safari with
    Share > Add to Home Screen, iOS 16.4 or later). Open Notifications, unlock with the passkey and turn
    notifications on (a test push follows). The same in a
-   desktop browser for notices on the Mac. Without a device nobody is notified and asking agents get a warning.
+   desktop browser for notices on the Mac. A Mac gets requests as banners, not sticky alerts (Vivaldi's alerts
+   lose clicks and removals): set the browser to Persistent in System Settings > Notifications so they stay on
+   screen. Without a device nobody is notified and asking agents get a warning.
 8. **Point ssh and git at opgate (optional):** `IdentityAgent ~/.ssh/opgate-agent.sock` in the ssh config; for
    commit signing with an autoloaded key, `git config --global gpg.ssh.program ~/.local/bin/opgate-ssh-sign`.
    For the `op` wrapper, put `~/.local/opgate/bin` ahead of Homebrew on `PATH`, in zsh:

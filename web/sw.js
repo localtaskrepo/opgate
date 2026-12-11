@@ -18,6 +18,11 @@ self.addEventListener('push', e => {
 // same tag silently, even with renotify. Quiet updates keep the tag and replace in place.
 const withBase = async tag => (await self.registration.getNotifications()).filter(n => (n.data && n.data.base) === tag || n.tag === tag);
 
+// On macOS a sticky notice (requireInteraction) becomes an alert of the browser's separate alerts helper, and in
+// Vivaldi 8.3 neither its clicks nor its removal reach the browser. Macs get banners: macOS keeps them on screen when
+// the browser's notification style is Persistent (System Settings > Notifications).
+const STICKY_OK = !/Macintosh/.test(navigator.userAgent);
+
 async function show(m) {
   if (m.kind === 'clear') {
     (await withBase(m.tag)).forEach(n => n.close());
@@ -27,7 +32,7 @@ async function show(m) {
   const fresh = m.tag && !m.silent;
   const opts = {
     body: m.body || '', tag: fresh ? `${m.tag}#${Date.now()}` : (m.tag || undefined), data: { ...m, base: m.tag },
-    icon: m.icon || ICON, badge: BADGE, silent: !!m.silent, requireInteraction: !!m.sticky, timestamp: m.ts || Date.now(),
+    icon: m.icon || ICON, badge: BADGE, silent: !!m.silent, requireInteraction: !!m.sticky && STICKY_OK, timestamp: m.ts || Date.now(),
     actions: (m.actions || []).map(a => ({ action: a.id, title: a.title })),
   };
   if (!fresh && old.length) opts.tag = old[0].tag; // quiet update: replace the shown one in place
