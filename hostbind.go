@@ -75,7 +75,7 @@ func sshHostKeys(name string) (*hostLimit, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ssh", "-G", "--", name).Output()
+	out, err := exec.CommandContext(ctx, "/usr/bin/ssh", "-G", "--", name).Output()
 	if err != nil {
 		return nil, fmt.Errorf("ssh -G %s: %w", name, err)
 	}

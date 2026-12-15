@@ -91,6 +91,8 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   and its `HOME` is empty for that reason; approve scripts that call system tools by name, and read what a script
   prints on stdout: that output is the agents'. Its stderr is discarded, so a careless diagnostic doesn't land in a
   file agents read.
+- `opgate bootstrap` checks the signature of Homebrew's `op` (with `/usr/bin/codesign`), then runs it by path: a
+  process of the user that swaps the file between the two gets the token. Run it when no agent runs.
 - The audit log and history are informational: any process of the user can write to them.
 - The local vault file is the user's: another process of the user can delete or damage it, or put an older copy
   back. opgate then refuses every `local://` request until the owner restores the newest copy (a denial of service,

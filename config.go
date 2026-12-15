@@ -130,6 +130,14 @@ func loadConfig() (Config, error) {
 	return c, err
 }
 
+// serveConfig is loadConfig for the service: $OPGATE_SOCKET only points clients (tests) elsewhere, so an agent that
+// sets it for the launch agent can't move the service off the socket clients use and listen there itself.
+func serveConfig() (Config, error) {
+	c, err := loadConfig()
+	c.Socket = defaultConfig().Socket
+	return c, err
+}
+
 // vault is the 1Password vault of the control item, the one agents read from.
 func vault() string {
 	v, _, _ := strings.Cut(strings.TrimPrefix(controlItem, "op://"), "/")

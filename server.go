@@ -522,7 +522,7 @@ func autoloadRefs(raw string) []string {
 }
 
 func serve() error {
-	cfg, err := loadConfig()
+	cfg, err := serveConfig()
 	if err != nil {
 		return err
 	}

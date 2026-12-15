@@ -69,7 +69,7 @@ var checkHandoverPeer = func(ps []proc, id string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "codesign", "-d", "-r-", self).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "/usr/bin/codesign", "-d", "-r-", self).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("reading this build's signature: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -79,7 +79,7 @@ var checkHandoverPeer = func(ps []proc, id string) error {
 		return errors.New("this build is ad-hoc signed: a handover needs the local signing identity (make-signing-cert.sh)")
 	}
 	// the running process (by pid, not its file, which could be swapped after it started)
-	if out, err := exec.CommandContext(ctx, "codesign", "--verify", "-R="+req, strconv.Itoa(ps[0].PID)).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "-R="+req, strconv.Itoa(ps[0].PID)).CombinedOutput(); err != nil {
 		return fmt.Errorf("%s isn't an opgate build signed like this one: %s", ps[0].Exe, strings.TrimSpace(string(out)))
 	}
 	got, err := fileBuildID(ps[0].Exe)

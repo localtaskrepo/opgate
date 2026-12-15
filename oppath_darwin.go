@@ -17,7 +17,7 @@ const defaultRealOp = "/opt/homebrew/bin/op"
 const bootstrapOp = "/opt/homebrew/bin/op"
 
 func checkBootstrapOp(ctx context.Context, op string) error {
-	if err := exec.CommandContext(ctx, "codesign", "--verify", "-R=anchor apple generic and certificate leaf[subject.OU] = \"2BUA8C4S2C\"", op).Run(); err != nil {
+	if err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "-R=anchor apple generic and certificate leaf[subject.OU] = \"2BUA8C4S2C\"", op).Run(); err != nil {
 		return fmt.Errorf("%s is not 1Password's signed op: %w", op, err)
 	}
 	return nil

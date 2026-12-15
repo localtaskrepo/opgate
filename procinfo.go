@@ -48,7 +48,7 @@ func procChain(pid int) []proc {
 	// a hanging ps must not hold the request: without its output each process shows its executable
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, "ps", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
+	out, _ := exec.CommandContext(ctx, "/bin/ps", "-o", "pid=,command=", "-p", strings.Join(pids, ",")).Output()
 	args := map[int]string{}
 	for _, line := range strings.Split(string(out), "\n") {
 		pidS, rest, ok := strings.Cut(strings.TrimSpace(line), " ")
