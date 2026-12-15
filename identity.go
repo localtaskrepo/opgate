@@ -156,7 +156,17 @@ func identify(ps []proc) (Asker, string) {
 		scriptID = "script:" + s + "#" + hex.EncodeToString(h[:8]) + "|sub:" + sub
 	}
 	// identity of a grant: the script file (path and content) and its subcommand or the full command, the folder,
-	// and the agent session
+	// and the agent session; "" (no "same again") when the session isn't known
+	var session string
+	switch {
+	case agentIdx > 0:
+		session = "agent:" + strconv.Itoa(ps[agentIdx].PID) + "@" + strconv.FormatInt(ps[agentIdx].Start, 10)
+	case len(ps) > 0:
+		session = terminalSession(ps)
+	}
+	if session == "" {
+		return a, ""
+	}
 	id := scriptID
 	if id == "" && len(ps) > 1 {
 		h := sha256.Sum256([]byte(ps[1].Args))
@@ -165,13 +175,25 @@ func identify(ps []proc) (Asker, string) {
 	if len(ps) > 1 {
 		id += "|cwd:" + ps[1].Cwd
 	}
-	if agentIdx > 0 {
-		id += "|agent:" + strconv.Itoa(ps[agentIdx].PID) + "@" + strconv.FormatInt(ps[agentIdx].Start, 10)
-	} else if len(ps) > 0 {
-		top := ps[len(ps)-1]
-		id += "|session:" + strconv.Itoa(top.PID) + "@" + strconv.FormatInt(top.Start, 10)
+	return a, id + "|" + session
+}
+
+// terminalSession is the session a grant without an agent is tied to: a terminal's (a tab's login, a tmux pane, a VS
+// Code terminal, an ssh connection), named by its leader, "" without one. The kernel ties a terminal to one session and
+// a session to at most one terminal, and no other process can join it. So the asking process must have a controlling
+// terminal, and the session's leader must hold the same one and be in the chain with its parent (not a process launchd
+// started). An app or helper that runs jobs without a terminal, a failed lookup or a chain cut short get no reuse.
+func terminalSession(ps []proc) string {
+	me := ps[0]
+	if me.Sid <= 1 || me.Tty == 0 {
+		return ""
 	}
-	return a, id
+	for _, p := range ps[:len(ps)-1] {
+		if p.PID == me.Sid && p.Start != 0 && p.Tty == me.Tty {
+			return "session:" + strconv.Itoa(p.PID) + "@" + strconv.FormatInt(p.Start, 10)
+		}
+	}
+	return ""
 }
 
 // interactiveShell: a login or interactive shell (`-zsh`, `/bin/zsh` without a script).

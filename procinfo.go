@@ -17,8 +17,12 @@ type proc struct {
 	Name  string // the kernel's process name (pbi_name, else pbi_comm): stands in for Exe when the executable was deleted
 	Args  string
 	Cwd   string
-	Start int64 // µs since the epoch; with PID it identifies the process (PIDs get reused)
+	Start int64  // µs since the epoch; with PID it identifies the process (PIDs get reused)
+	Sid   int    // the kernel's session: PID of its leader (0: unknown)
+	Tty   uint32 // the session's controlling terminal (device number; 0: none or unknown)
 }
+
+const maxChain = 64
 
 // procAlive reports whether pid is still the process that started at start.
 func procAlive(pid int, start int64) bool {
@@ -26,11 +30,11 @@ func procAlive(pid int, start int64) bool {
 	return ok && start != 0 && p.Start == start
 }
 
-// procChain walks from pid up to eight ancestors (a signed commit: ssh-keygen, signing helper, git, shell, agent,
-// editor...) and fills in their command lines with one ps call.
+// procChain walks from pid up to the process launchd started (a signed commit: ssh-keygen, signing helper, git, shell,
+// agent, editor, app), at most maxChain processes, and fills in their command lines with one ps call.
 func procChain(pid int) []proc {
 	var ps []proc
-	for i := 0; i < 8 && pid > 1; i++ {
+	for i := 0; i < maxChain && pid > 1; i++ {
 		p, ppid, ok := procInfo(pid)
 		if !ok {
 			break

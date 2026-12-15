@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -77,6 +81,70 @@ func credsOf(keys []StoredPasskey) []webauthn.Credential {
 	return out
 }
 
+// checkAssertion checks a passkey assertion with user verification and returns the passkey's name. Each passkey's
+// highest signature counter is kept (signcounts.json beside the socket): a hardware key whose counter goes back may
+// have been cloned, which is logged. Synced passkeys always report 0 and are never warned about.
+func (b *Broker) checkAssertion(ctx context.Context, session webauthn.SessionData, req *http.Request) (string, error) {
+	keys, err := b.passkeys(ctx)
+	if err != nil {
+		return "", err
+	}
+	b.signMu.Lock()
+	defer b.signMu.Unlock()
+	counts := b.loadSignCounts()
+	creds := credsOf(keys)
+	for i := range creds {
+		creds[i].Authenticator.SignCount = max(creds[i].Authenticator.SignCount, counts[credKey(creds[i].ID)])
+	}
+	cred, err := b.wa.FinishLogin(owner{creds}, session, req)
+	if err != nil {
+		b.dropPasskeys()
+		return "", fmt.Errorf("passkey check failed: %w", err)
+	}
+	if !cred.Flags.UserVerified {
+		return "", errors.New("passkey did not verify the user")
+	}
+	by := ""
+	for _, k := range keys {
+		if string(k.Credential.ID) == string(cred.ID) {
+			by = k.Name
+		}
+	}
+	if cred.Authenticator.CloneWarning {
+		log.Printf("warning: passkey %q signed with a counter at or below the last one seen (%d): it may have been cloned", by, counts[credKey(cred.ID)])
+	} else if cred.Authenticator.SignCount > counts[credKey(cred.ID)] {
+		counts[credKey(cred.ID)] = cred.Authenticator.SignCount
+		b.saveSignCounts(counts)
+	}
+	return by, nil
+}
+
+func (b *Broker) signCountsPath() string {
+	return filepath.Join(filepath.Dir(b.cfg.Socket), "signcounts.json")
+}
+
+func credKey(id []byte) string { return base64.RawURLEncoding.EncodeToString(id) }
+
+// loadSignCounts: credential ID (base64url) -> highest signature counter seen. A missing or broken file starts over.
+func (b *Broker) loadSignCounts() map[string]uint32 {
+	var m map[string]uint32
+	if raw, err := os.ReadFile(b.signCountsPath()); err != nil || json.Unmarshal(raw, &m) != nil || m == nil {
+		return map[string]uint32{} // JSON null decodes to a nil map
+	}
+	return m
+}
+
+func (b *Broker) saveSignCounts(m map[string]uint32) {
+	raw, _ := json.Marshal(m)
+	err := os.MkdirAll(filepath.Dir(b.signCountsPath()), 0o700)
+	if err == nil {
+		err = os.WriteFile(b.signCountsPath(), raw, 0o600)
+	}
+	if err != nil {
+		log.Printf("passkey counters: %v", err)
+	}
+}
+
 // BeginApproval returns the WebAuthn options for approving request r; the challenge is bound to r.
 func (b *Broker) BeginApproval(ctx context.Context, r *Request) (*protocol.CredentialAssertion, error) {
 	keys, err := b.passkeys(ctx)
@@ -115,23 +183,9 @@ func (b *Broker) FinishApproval(ctx context.Context, r *Request, req *http.Reque
 	if session == nil {
 		return errors.New("no approval started")
 	}
-	keys, err := b.passkeys(ctx)
+	by, err := b.checkAssertion(ctx, *session, req)
 	if err != nil {
 		return err
-	}
-	cred, err := b.wa.FinishLogin(owner{credsOf(keys)}, *session, req)
-	if err != nil {
-		b.dropPasskeys()
-		return fmt.Errorf("passkey check failed: %w", err)
-	}
-	if !cred.Flags.UserVerified {
-		return errors.New("passkey did not verify the user")
-	}
-	by := ""
-	for _, k := range keys {
-		if string(k.Credential.ID) == string(cred.ID) {
-			by = k.Name
-		}
 	}
 	res := Result{Status: "approved", By: by}
 	switch r.Kind {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -74,7 +75,9 @@ func (e *env) unlock(a *authenticator, flags byte) (int, string, []*http.Cookie)
 		ID string `json:"id"`
 	}
 	json.Unmarshal(opts, &o)
-	resp, err := http.Post(e.srv.URL+"/unlock/finish?id="+o.ID, "application/json", bytes.NewReader(a.get(opts, flags)))
+	req, _ := http.NewRequest("POST", e.srv.URL+"/unlock/finish?id="+o.ID, bytes.NewReader(a.get(opts, flags)))
+	req.Header.Set("Origin", testOrigin)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -162,6 +165,7 @@ func TestUnlockShowsDetailsForTenMinutes(t *testing.T) {
 	e.b.now = time.Now
 	// lock ends it at once
 	req, _ := http.NewRequest("POST", e.srv.URL+"/lock", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	req.AddCookie(c)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -226,6 +230,60 @@ func TestUnlockRefusals(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("cross-site unlock: %d", resp.StatusCode)
+	}
+	// nor a POST without Origin, unless the browser says it is same-origin
+	for site, want := range map[string]int{"": http.StatusForbidden, "cross-site": http.StatusForbidden, "same-origin": http.StatusOK} {
+		req, _ := http.NewRequest("POST", e.srv.URL+"/unlock/options", nil)
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("POST without Origin, Sec-Fetch-Site %q: %d, want %d", site, resp.StatusCode, want)
+		}
+	}
+}
+
+// A hardware key's signature counter is kept; one that goes back (a cloned key) is logged, synced passkeys (0) never.
+func TestPasskeySignCounter(t *testing.T) {
+	e := overviewEnv(t)
+	a := newAuthenticator("approve.example")
+	e.enroll(a)
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	if code, body, _ := e.unlock(a, 0x05); code != 200 {
+		t.Fatalf("unlock: %d %s", code, body)
+	}
+	seen := e.b.loadSignCounts()[credKey(a.credID)]
+	if seen == 0 || seen != a.count {
+		t.Fatalf("counter not stored: %d, authenticator at %d", seen, a.count)
+	}
+	if st, _ := os.Stat(e.b.signCountsPath()); st == nil || st.Mode().Perm() != 0o600 {
+		t.Error("signcounts.json missing or not private")
+	}
+	a.count -= 2 // a clone signs with an older counter
+	e.unlock(a, 0x05)
+	if !strings.Contains(logs.String(), "may have been cloned") {
+		t.Errorf("no clone warning: %s", logs.String())
+	}
+	if got := e.b.loadSignCounts()[credKey(a.credID)]; got != seen {
+		t.Errorf("counter moved back to %d", got)
+	}
+	// a file holding JSON null (agents can write it) starts over instead of panicking on the next store
+	if err := os.WriteFile(e.b.signCountsPath(), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.count += 5
+	if code, body, _ := e.unlock(a, 0x05); code != 200 {
+		t.Fatalf("unlock after a null counter file: %d %s", code, body)
+	}
+	if got := e.b.loadSignCounts()[credKey(a.credID)]; got != a.count {
+		t.Errorf("counter after a null file: %d, authenticator at %d", got, a.count)
 	}
 }
 
@@ -417,18 +475,32 @@ func TestDismissPastFailures(t *testing.T) {
 	parse := "error resolving secret reference: the secret reference could not be parsed: invalid character in secret reference"
 	os.WriteFile(e.b.cfg.AuditLog, []byte(line(3*time.Hour, "a", "error", parse)+"\n"+line(2*time.Hour, "b", "error", parse)+"\n"+
 		line(time.Hour, "c", "notify-failed", "no route")+"\n"), 0o600)
-	_, page := e.getPage("/")
+	// locked: any local process could post it, so it is refused (the page says to unlock first)
+	if code, body := e.post("/dismiss", []byte(`{"key":"notify"}`)); code != http.StatusForbidden || !strings.Contains(string(body), "unlock") {
+		t.Errorf("dismissed without the unlock: %d %s", code, body)
+	}
+	// so the locked page's Dismiss asks for the passkey itself: the unlock in Credentials may not be shown
+	if _, page := e.getPage("/"); !strings.Contains(page, `class="minibtn dismiss" data-key="notify" data-locked="1"`) {
+		t.Error("locked overview: Dismiss doesn't ask for the passkey")
+	}
+	a := newAuthenticator("approve.example")
+	e.enroll(a)
+	_, _, cookies := e.unlock(a, 0x05)
+	_, page := e.getPage("/", cookies...)
 	for _, want := range []string{"Approved, but nothing was delivered: Backup bucket (S3)", "2× · last", "asking again works",
 		"Message from 1Password", `data-key="error:Backup bucket (S3)"`, `data-key="notify"`, "4 things need you"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("overview lacks %q", want)
 		}
 	}
-	if code, _ := e.post("/dismiss", []byte(`{"key":"error:something else"}`)); code == 200 {
+	if strings.Contains(page, "data-locked") {
+		t.Error("unlocked overview: Dismiss still asks for the passkey")
+	}
+	if code, _ := postCookies(e, "/dismiss", `{"key":"error:something else"}`, cookies); code == 200 {
 		t.Error("dismissed a key the page doesn't offer")
 	}
 	for _, k := range []string{"error:Backup bucket (S3)", "notify"} {
-		if code, body := e.post("/dismiss", []byte(`{"key":"`+k+`"}`)); code != 200 {
+		if code, body := postCookies(e, "/dismiss", `{"key":"`+k+`"}`, cookies); code != 200 {
 			t.Fatalf("dismiss %s: %d %s", k, code, body)
 		}
 	}
@@ -456,10 +528,13 @@ func TestDismissAfterNullStateFile(t *testing.T) {
 		time.Now().Add(-time.Hour).Format(time.RFC3339))
 	os.WriteFile(e.b.cfg.AuditLog, []byte(line+"\n"), 0o600)
 	os.WriteFile(e.b.dismissedPath(), []byte("null"), 0o600)
-	if code, body := e.post("/dismiss", []byte(`{"key":"notify"}`)); code != 200 {
+	a := newAuthenticator("approve.example")
+	e.enroll(a)
+	_, _, cookies := e.unlock(a, 0x05)
+	if code, body := postCookies(e, "/dismiss", `{"key":"notify"}`, cookies); code != 200 {
 		t.Fatalf("dismiss after a null state file: %d %s", code, body)
 	}
-	if _, page := e.getPage("/"); strings.Contains(page, "notifications failed") {
+	if _, page := e.getPage("/", cookies...); strings.Contains(page, "notifications failed") {
 		t.Error("dismissed failure still shown")
 	}
 	if raw, _ := os.ReadFile(e.b.dismissedPath()); !strings.HasPrefix(string(raw), `{"notify":`) {

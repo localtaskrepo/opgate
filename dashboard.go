@@ -160,23 +160,9 @@ func (b *Broker) FinishUnlock(ctx context.Context, id string, req *http.Request)
 	if !ok || now.After(u.until) {
 		return "", errors.New("no unlock started, or it expired")
 	}
-	keys, err := b.passkeys(ctx)
+	by, err := b.checkAssertion(ctx, *u.session, req)
 	if err != nil {
 		return "", err
-	}
-	cred, err := b.wa.FinishLogin(owner{credsOf(keys)}, *u.session, req)
-	if err != nil {
-		b.dropPasskeys()
-		return "", fmt.Errorf("passkey check failed: %w", err)
-	}
-	if !cred.Flags.UserVerified {
-		return "", errors.New("passkey did not verify the user")
-	}
-	by := ""
-	for _, k := range keys {
-		if string(k.Credential.ID) == string(cred.ID) {
-			by = k.Name
-		}
 	}
 	token := randomID(32)
 	b.mu.Lock()

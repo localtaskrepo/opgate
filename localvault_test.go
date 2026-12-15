@@ -212,27 +212,9 @@ func TestResolveSendsLocalRefsToTheService(t *testing.T) {
 	}
 }
 
+// postCookies posts a JSON body as text.
 func postCookies(e *env, path, body string, cookies []*http.Cookie) (int, string) {
-	req, _ := http.NewRequest("POST", e.srv.URL+path, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	var b strings.Builder
-	buf := make([]byte, 4096)
-	for {
-		n, err := resp.Body.Read(buf)
-		b.Write(buf[:n])
-		if err != nil {
-			break
-		}
-	}
-	return resp.StatusCode, b.String()
+	return e.postWith(path, json.RawMessage(body), cookies)
 }
 
 func TestVaultPage(t *testing.T) {

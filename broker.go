@@ -50,7 +50,7 @@ type Request struct {
 	Caller    []string `json:"caller"` // command lines of the asking process and its parents (for showing)
 	Asker     Asker    `json:"-"`      // who asked, from the kernel's facts (identify)
 	Warning   string   `json:"-"`      // told to the client with the pending message
-	ident     string   // what a "same again" grant is tied to (identify)
+	ident     string   // what a "same again" grant is tied to (identify); "": none, the caller's session is unknown
 	procs     []proc
 	host      *hostLimit // ssh with Host: its keys from known_hosts, looked up before the owner is asked
 	Created   time.Time  `json:"created"`
@@ -174,6 +174,7 @@ type Broker struct {
 	views        map[string]time.Time    // view token (cookie) -> until
 
 	dismissMu  sync.Mutex // dismissed.json
+	signMu     sync.Mutex // signcounts.json (passkey.go)
 	cacheMu    sync.Mutex // the overview's audit facts
 	factsKey   string
 	factsStats statsView
@@ -377,7 +378,7 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 				delete(b.grants, k)
 			}
 		}
-		if g, ok := b.grants[grantKey(r)]; ok && now.Before(g.Until) {
+		if g, ok := b.grants[grantKey(r)]; ok && r.ident != "" && now.Before(g.Until) {
 			left := g.Until.Sub(now)
 			b.mu.Unlock()
 			b.finish(r, Result{Status: "approved", By: "grant", Grant: left}) // Grant: how long a proxy may stay open
@@ -461,7 +462,7 @@ func (b *Broker) decide(r *Request, res Result) bool {
 	out := r.result
 	r.mu.Unlock()
 	b.mu.Lock()
-	if out.Status == "approved" && res.Grant > 0 {
+	if out.Status == "approved" && res.Grant > 0 && r.ident != "" {
 		k := grantKey(r)
 		b.grants[k] = &grant{Key: k, Until: b.now().Add(res.Grant), Title: pageTitle(r), Ref: strings.Join(r.Refs, ", ")}
 	}

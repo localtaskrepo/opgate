@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,10 +46,14 @@ func TestDumpPage(t *testing.T) {
 	// one ref from a vault other than the agents' vault (invented vault name)
 	vr := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Private/Cloudflare DNS token/credential"},
 		Reason: "List the zones to check the DNS record for www.example.com", Cwd: "/Users/me/Development/acme-shop"}, claudeChain...)
+	// a caller whose session isn't known (no agent, no terminal): approved once only, no same-again switch
+	ns, _ := e.b.Submit(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/Cloudflare DNS token/credential"},
+		Reason: "List the zones to check the DNS record for www.example.com", Cwd: "/Users/me/Development/acme-shop"},
+		[]string{"opgate read", "/bin/bash scripts/mac/cf-dns.sh GET /zones"})
 	en, _ := e.b.Submit(RequestIn{Kind: KindEnroll, Name: "phone"}, nil)
 	css, _ := web.ReadFile("web/app.css")
 	pages := map[string]string{"ssh": "/r/" + r.ID, "secrets": "/r/" + sec.ID, "proxy": "/r/" + px.ID, "host": "/r/" + hr.ID,
-		"long": "/r/" + long.ID, "vault": "/r/" + vr.ID, "enroll": "/enroll/" + en.ID + "?k=" + en.enrollKey, "gone": "/r/unknown"}
+		"long": "/r/" + long.ID, "vault": "/r/" + vr.ID, "nosession": "/r/" + ns.ID, "enroll": "/enroll/" + en.ID + "?k=" + en.enrollKey, "gone": "/r/unknown"}
 	for name, u := range pages {
 		_, page := e.getPage(u)
 		page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)
@@ -135,6 +140,9 @@ func TestDumpOverview(t *testing.T) {
 			os.WriteFile(filepath.Join(filepath.Dir(e.b.cfg.Socket), f), b, 0o600)
 		}
 	}
+	f, _ := os.OpenFile(e.b.cfg.AuditLog, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600) // a past failure: Dismiss
+	fmt.Fprintf(f, `{"time":%q,"id":"f1","event":"notify-failed","detail":"no route"}`+"\n", time.Now().Add(-time.Hour).Format(time.RFC3339))
+	f.Close()
 	_, locked := e.getPage("/")
 	os.WriteFile(out+"-overview.html", inline(locked), 0o644)
 	_, _, cookies := e.unlock(a, 0x05)

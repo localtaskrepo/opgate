@@ -232,6 +232,10 @@ func (b *Broker) handler() http.Handler {
 		writeJSON(w, map[string]string{"sig": b.dashboard(req).Sig}, nil)
 	})
 	mux.HandleFunc("POST /dismiss", func(w http.ResponseWriter, req *http.Request) {
+		if b.unlockedUntil(req).IsZero() { // any local process could hide past failures otherwise
+			writeJSONStatus(w, http.StatusForbidden, map[string]string{"error": "unlock the details first"})
+			return
+		}
 		var in struct {
 			Key string `json:"key"`
 		}
@@ -384,8 +388,9 @@ func (b *Broker) handler() http.Handler {
 			http.Error(w, "wrong host", http.StatusMisdirectedRequest)
 			return
 		}
-		if req.Method == http.MethodPost {
-			if o := req.Header.Get("Origin"); o != "" && !slices.Contains(origins, o) {
+		if req.Method == http.MethodPost { // browsers send Origin on every POST; without it, only a same-origin fetch
+			o := req.Header.Get("Origin")
+			if o == "" && req.Header.Get("Sec-Fetch-Site") != "same-origin" || o != "" && !slices.Contains(origins, o) {
 				http.Error(w, "cross-site request", http.StatusForbidden)
 				return
 			}
@@ -451,7 +456,7 @@ func (b *Broker) renderPage(w http.ResponseWriter, t *template.Template, r *Requ
 		d.Project, d.Icon = a.Project, projectIcons.url(a.Root)
 		d.KindLabel = map[string]string{KindSSH: "SSH key", KindSecrets: "Secrets", KindEnroll: "New passkey", KindRestore: "Load key again",
 			KindHandover: "New opgate build"}[r.Kind]
-		d.Grantable = r.Kind == KindSecrets
+		d.Grantable = r.Kind == KindSecrets && r.ident != ""
 		d.Folder = shortHome(r.Cwd)
 		d.Refs = groupRefs(r.Refs, true)
 		if r.Proxy != nil {
@@ -611,10 +616,14 @@ func serveUntil(errc <-chan error, sig <-chan os.Signal) error {
 
 // durationOptions is the switch on the page: secrets "Once / 15 min / 30 min / 1 h" (15 min preselected), ssh keys
 // "15 min / 1 h / 4 h" plus the agent's own duration if it is none of these (the agent's choice preselected).
+// No switch for secrets whose caller has no known session: they can only be approved once.
 func durationOptions(r *Request) []durOpt {
 	var out []durOpt
 	switch r.Kind {
 	case KindSecrets:
+		if r.ident == "" { // a caller whose session isn't known gets no "same again"
+			return nil
+		}
 		for _, d := range grantChoices {
 			o := durOpt{Value: d.String(), Label: human(d), Checked: d == defaultGrant}
 			if d == 0 {

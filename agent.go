@@ -250,18 +250,26 @@ func (s session) close() {
 
 // fromAgent: the asking process isn't the owner's own session, so it gets only opgate's keys. That is when an agent
 // app is among its ancestors (kernel facts, identity.go), an ancestor has no executable path (deleted while running:
-// it can't be told apart, so it counts as an agent), or no ancestor is one of the owner's roots (ownerRoot): a
-// process an agent detached (double fork, nohup, setsid, tmux -d) is reparented to launchd and carries no agent.
+// it can't be told apart, so it counts as an agent), or no ancestor within ownerRootDepth is one of the owner's roots
+// (ownerRoot): a process an agent detached (double fork, nohup, setsid, tmux -d) is reparented to launchd and carries
+// no agent.
 func (s session) fromAgent() bool {
 	root := false
-	for _, p := range s.callerChain()[min(1, len(s.callerChain())):] {
+	for i, p := range s.callerChain() {
+		if i == 0 {
+			continue
+		}
 		if p.Exe == "" || procLabel(p) != "" {
 			return true
 		}
-		root = root || ownerRoot(p.Exe)
+		root = root || i < ownerRootDepth && ownerRoot(p.Exe)
 	}
 	return !root
 }
+
+// ownerRootDepth: the owner's root must be among the first processes of the chain (the asking one included), as
+// before procChain walked to launchd; an agent is looked for in the whole chain.
+const ownerRootDepth = 8
 
 var errOwnerKeys = errors.New("opgate agent: agents can't use the owner's 1Password keys (load the key with opgate ssh-add)")
 

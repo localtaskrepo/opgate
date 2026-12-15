@@ -405,6 +405,7 @@ func (e *env) postWith(path string, body any, cookies []*http.Cookie) (int, stri
 	raw, _ := json.Marshal(body)
 	req, _ := http.NewRequest("POST", e.srv.URL+path, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", testOrigin)
 	for _, c := range cookies {
 		req.AddCookie(c)
 	}

@@ -172,4 +172,16 @@ func TestDetachedChainGetsNoOwnerKeys(t *testing.T) {
 			t.Errorf("owner's chain %+v counts as an agent's", chain)
 		}
 	}
+	// procChain walks to launchd, but the owner's root still has to be within the first ownerRootDepth processes
+	deep := []proc{{Exe: "/usr/bin/ssh"}}
+	for range ownerRootDepth - 1 {
+		deep = append(deep, proc{Exe: "/bin/zsh"})
+	}
+	deep = append(deep, proc{Exe: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"})
+	if !sessionAs(ag, deep).fromAgent() {
+		t.Error("a root deeper than ownerRootDepth gets the owner's keys")
+	}
+	if sessionAs(ag, append(deep[:ownerRootDepth-1:ownerRootDepth-1], deep[len(deep)-1])).fromAgent() {
+		t.Error("a root at the last place within ownerRootDepth doesn't count")
+	}
 }

@@ -430,28 +430,33 @@ if (events) {
 
 // overview: unlock the credential details with a passkey (10 min in this browser), lock again, load a revoked key
 const ovSay = t => { if ($('msg')) $('msg').textContent = t; };
+// unlockDetails asks for the passkey and opens the details in this browser (POST /dismiss needs it too)
+async function unlockDetails() {
+  const { id, publicKey: o } = await post('/unlock/options');
+  o.challenge = b64u.dec(o.challenge);
+  (o.allowCredentials || []).forEach(c => (c.id = b64u.dec(c.id)));
+  const c = await navigator.credentials.get({ publicKey: o });
+  await post(`/unlock/finish?id=${encodeURIComponent(id)}`, {
+    id: c.id, rawId: b64u.enc(c.rawId), type: c.type,
+    response: {
+      clientDataJSON: b64u.enc(c.response.clientDataJSON),
+      authenticatorData: b64u.enc(c.response.authenticatorData),
+      signature: b64u.enc(c.response.signature),
+      userHandle: c.response.userHandle ? b64u.enc(c.response.userHandle) : undefined,
+    },
+  });
+}
+const unlockSay = err => (err.name === 'NotAllowedError' ? 'Passkey cancelled.' : 'Not unlocked: ' + err.message);
 $('unlock')?.addEventListener('click', async e => {
   const btn = e.currentTarget;
   btn.disabled = true;
   ovSay('');
   try {
-    const { id, publicKey: o } = await post('/unlock/options');
-    o.challenge = b64u.dec(o.challenge);
-    (o.allowCredentials || []).forEach(c => (c.id = b64u.dec(c.id)));
-    const c = await navigator.credentials.get({ publicKey: o });
-    await post(`/unlock/finish?id=${encodeURIComponent(id)}`, {
-      id: c.id, rawId: b64u.enc(c.rawId), type: c.type,
-      response: {
-        clientDataJSON: b64u.enc(c.response.clientDataJSON),
-        authenticatorData: b64u.enc(c.response.authenticatorData),
-        signature: b64u.enc(c.response.signature),
-        userHandle: c.response.userHandle ? b64u.enc(c.response.userHandle) : undefined,
-      },
-    });
+    await unlockDetails();
     location.reload();
   } catch (err) {
     btn.disabled = false;
-    ovSay(err.name === 'NotAllowedError' ? 'Passkey cancelled.' : 'Not unlocked: ' + err.message);
+    ovSay(unlockSay(err));
   }
 });
 $('lock')?.addEventListener('click', async () => { await post('/lock').catch(() => {}); location.reload(); });
@@ -470,6 +475,15 @@ document.querySelectorAll('.restore').forEach(btn => btn.addEventListener('click
 const ovBusy = { on: false };
 document.querySelectorAll('.dismiss').forEach(btn => btn.addEventListener('click', async () => {
   btn.disabled = true;
+  ovSay('');
+  if (btn.dataset.locked) { // locked overview: the passkey first, here rather than in Credentials
+    try {
+      await unlockDetails();
+    } catch (err) {
+      btn.disabled = false;
+      return ovSay(unlockSay(err));
+    }
+  }
   try {
     await post('/dismiss', { key: btn.dataset.key });
     location.reload();

@@ -186,6 +186,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	cfg := defaultConfig()
 	cfg.PublicURL, cfg.RPID, cfg.AuditLog = testOrigin, "approve.example", ""
+	cfg.Socket = filepath.Join(t.TempDir(), "opgate.sock") // files beside it (passkey counters) stay out of the home folder
 	store := &fakeStore{v: map[string]string{
 		"op://Agents/Cloudflare/credential": "cf-secret",
 		"op://Agents/Cloudflare/account id": "acct-1",
@@ -202,7 +203,10 @@ func newEnv(t *testing.T) *env {
 }
 
 func (e *env) post(path string, body []byte) (int, []byte) {
-	resp, err := http.Post(e.srv.URL+path, "application/json", bytes.NewReader(body))
+	req, _ := http.NewRequest("POST", e.srv.URL+path, bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", testOrigin) // as the pages' fetches send it
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		e.t.Fatal(err)
 	}

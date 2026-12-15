@@ -16,7 +16,7 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   instructions for agents.
 - **Approving.** The owner gets a push with what, why and who asked (the asking process chain, read from the
   kernel), opens the approval page and approves with a passkey, once or as "same again" for 15 minutes to an hour
-  (the same references from the same script or command, folder and agent session). Deny needs no passkey.
+  (the same references from the same script or command, folder and agent or terminal session). Deny needs no passkey.
 - **The `op` wrapper.** `~/.local/opgate/bin/op` routes `op read`, `op run`, `op document get` and
   `op item get … --fields … --reveal` through opgate and passes every other command unchanged to
   `/opt/homebrew/bin/op`. Storing values (`op item create`, `op item edit`) needs Touch ID at the Mac: agents
@@ -162,7 +162,8 @@ revoke grants and keys. All of that arrives from the proxy's address, so opgate 
 
 
 - The proxy forwards to port 8742 on the Mac and keeps the `Host` header: opgate answers only its own host name and
-  localhost (no DNS rebinding) and refuses POSTs from other origins.
+  localhost (no DNS rebinding) and refuses POSTs from other origins, and one without an Origin header unless the
+  browser marks it same-origin.
 - Set `OPGATE_PUBLIC_URL=https://opgate.example.net`, `OPGATE_RP_ID=opgate.example.net` and
   `OPGATE_ALLOW_FROM=<the proxy's address>`: opgate then listens on all interfaces but answers only localhost and
   these addresses. Without `OPGATE_ALLOW_FROM` it listens on `127.0.0.1` only.

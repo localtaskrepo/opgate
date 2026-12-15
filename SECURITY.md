@@ -48,9 +48,10 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 - **Pushes carry only links** (end-to-end encrypted Web Push, RFC 8291). Anyone who could send one still can't
   approve. On a desktop, the passkey prompt starts by itself only with the one-time token from opgate's own push.
 - **The page** answers only its own host name and localhost, from localhost or the configured proxy addresses,
-  refuses POSTs from any origin but its own pages and sends a strict Content-Security-Policy.
-- **Unlocking** the overview's details, changing notification settings and storing, replacing or deleting local
-  vault values use the same passkeys (10 minutes, an
+  refuses POSTs from any origin but its own pages (one without Origin only when the browser marks it same-origin)
+  and sends a strict Content-Security-Policy.
+- **Unlocking** the overview's details (also needed to dismiss a past failure), changing notification settings and
+  storing, replacing or deleting local vault values use the same passkeys (10 minutes, an
   HttpOnly, Secure, SameSite=Strict cookie held in memory) and are audited.
 - **Deny and Revoke need no passkey**: they only take access away.
 
@@ -81,8 +82,14 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   That folder's `.json` and `.out` are files of the user, which any process of the user can replace: the owner's
   record of a run is its notice and page.
 - **"Same again"** grants, for the time the owner picked, cover the same references from the same script (path and
-  content hash) and subcommand, or the same full command, in the same folder and agent session. Each reuse updates a
-  notice.
+  content hash) and subcommand, or the same full command, in the same folder and agent session. Without an agent, the
+  session is the terminal's (a tab's login, a tmux pane, an ssh connection): the kernel session with a controlling
+  terminal, its leader in the process chain and not started by launchd. A caller without one (an app or helper running
+  jobs without a terminal, a failed or cut-short process walk) gets no reuse and no "same again" choice on the page.
+  Each reuse updates a notice.
+- **Passkey counters**: opgate keeps each passkey's highest signature counter (`signcounts.json` beside the socket)
+  and logs a warning when a hardware key's goes back, a sign of a cloned key. Synced passkeys always report 0. Agents can
+  edit that file, so it is a hint, not a check.
 - **Touch ID** (modes `auto` and `touchid`) leaves the decision to 1Password's own prompt at the Mac.
 
 ## Known limits
@@ -131,7 +138,7 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 - **The 1Password agent's ssh keys need an owner's root** in the process chain (`OPGATE_OWNER_ROOTS`: by default
   Terminal, iTerm, Warp, Ghostty and sshd). A process an agent detaches (double fork, `nohup`, `setsid`,
   `tmux new-session -d`) is reparented to launchd and gets only opgate's keys; so do the owner's own tmux sessions
-  and GUI apps that aren't roots, and a chain deeper than eight processes. An agent that drives a root app
+  and GUI apps that aren't roots, and a root more than eight processes up the chain. An agent that drives a root app
   (`osascript` telling Terminal to run a command, `open -a Terminal`) or logs in over ssh gets a chain the
   process check can't tell from the owner's; 1Password's prompt is then the only gate. Roots match full paths
   from the start, so a copy elsewhere (`/tmp/Terminal.app/…`) is no root; a root in `/Applications` is only as safe
