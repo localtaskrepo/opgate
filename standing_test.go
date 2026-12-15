@@ -278,6 +278,284 @@ func TestStandingRuleRevoke(t *testing.T) {
 	if st := e.b.standingStatus(); len(st) != 1 || !strings.Contains(st[0], "revoked") {
 		t.Fatalf("status after revoke: %q", st)
 	}
+	restarted := newEnv(t) // the revoke holds across a restart (every ./install.sh restarts opgate), kept in the box
+	restarted.store, restarted.b.store, restarted.b.stDir, restarted.b.stBox = e.store, e.store, e.b.stDir, e.b.stBox
+	tick(restarted, "2026-12-02 07:45")
+	if o, _ := outcome(t, restarted); !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) {
+		t.Fatalf("ran after a restart: %+v", o)
+	}
+	if st := restarted.b.standingStatus(); len(st) != 1 || !strings.Contains(st[0], "revoked") {
+		t.Fatalf("status after restart: %q", st)
+	}
+	var rule map[string]any // the owner changing the rule restores it
+	rules := []map[string]any{}
+	json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+	rule = rules[0]
+	rule["at"] = "Mon-Fri 07:50"
+	setRules(restarted, []map[string]any{rule})
+	tick(restarted, "2026-12-03 07:50")
+	if o, _ := outcome(t, restarted); !o.Scheduled.Equal(at(t, "2026-12-03 07:50")) {
+		t.Fatalf("a changed rule didn't run: %+v", o)
+	}
+}
+
+// Deleting a rule from the field ends its revoke: added again, the same rule runs. A failed read of the field doesn't.
+func TestStandingRevokeEndsWithTheRule(t *testing.T) {
+	e, _ := standingEnv(t)
+	raw := e.store.v["op://Agents/opgate/standing"]
+	tick(e, "2026-11-30 07:45")
+	if code, body := e.post("/u/"+standingTag(t, e)+"/revoke", nil); code != 200 {
+		t.Fatalf("revoke: %d %s", code, body)
+	}
+	delete(e.store.v, "op://Agents/opgate/standing") // can't tell a deleted field from a failed read: kept
+	tick(e, "2026-12-01 07:45")
+	e.store.set("op://Agents/opgate/standing", raw)
+	tick(e, "2026-12-02 07:45")
+	if o, _ := outcome(t, e); !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) {
+		t.Fatalf("ran after the field couldn't be read: %+v", o)
+	}
+	setRules(e, []map[string]any{}) // the owner deletes the rule
+	tick(e, "2026-12-03 07:45")
+	restarted := newEnv(t) // also forgotten in the secret box
+	restarted.store, restarted.b.store, restarted.b.stDir, restarted.b.stBox = e.store, e.store, e.b.stDir, e.b.stBox
+	restarted.store.set("op://Agents/opgate/standing", raw) // and adds it again, unchanged
+	tick(restarted, "2026-12-04 07:45")
+	if o, _ := outcome(t, restarted); !o.Scheduled.Equal(at(t, "2026-12-04 07:45")) {
+		t.Fatalf("a rule deleted and added again didn't run: %+v", o)
+	}
+}
+
+// The secret box locking after a run that worked stops the next run, and `opgate status` says so.
+func TestStandingBoxLockedAfterARun(t *testing.T) {
+	e, _ := standingEnv(t)
+	box := e.b.stBox.(*memBlobs)
+	tick(e, "2026-11-30 07:45")
+	box.fail = errors.New("keychain locked")
+	tick(e, "2026-12-01 07:45")
+	if o, _ := outcome(t, e); uses(e) != 1 || !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) {
+		t.Fatalf("ran while the secret box was locked: %+v, %d uses", o, uses(e))
+	}
+	if st := e.b.standingStatus(); len(st) != 2 || !strings.HasPrefix(st[0], "no runs: ") || !strings.Contains(st[0], "keychain locked") {
+		t.Fatalf("status with the box locked: %q", st)
+	}
+	box.fail = nil
+	tick(e, "2026-12-01 07:46")
+	if o, _ := outcome(t, e); uses(e) != 2 || !o.Scheduled.Equal(at(t, "2026-12-01 07:45")) {
+		t.Fatalf("no run once the box was unlocked: %+v, %d uses", o, uses(e))
+	}
+	if st := e.b.standingStatus(); len(st) != 1 {
+		t.Fatalf("status with the box unlocked: %q", st)
+	}
+}
+
+// A revoke the box couldn't keep is saved by the next tick once the box works: the page and status then say it holds.
+func TestStandingRevokeSavedLater(t *testing.T) {
+	e, _ := standingEnv(t)
+	box := &saveFailBox{memBlobs: &memBlobs{}}
+	e.b.stBox = box
+	tick(e, "2026-11-30 07:45")
+	tag := standingTag(t, e)
+	box.err = errors.New("keychain locked")
+	if code, _ := e.post("/u/"+tag+"/revoke", nil); code != 400 {
+		t.Fatalf("revoke not saved: %d", code)
+	}
+	if st := e.b.standingStatus(); len(st) != 1 || !strings.Contains(st[0], "until opgate restarts only") ||
+		!strings.Contains(st[0], "keychain locked") {
+		t.Fatalf("status with the revoke not saved: %q", st)
+	}
+	box.err = nil
+	tick(e, "2026-11-30 12:00")
+	if _, page := e.getPage("/u/" + tag); strings.Contains(page, "only:") || strings.Contains(page, `id="revoke"`) ||
+		!strings.Contains(page, "<b>Revoked.</b>") {
+		t.Fatalf("page after the tick saved the revoke:\n%s", page)
+	}
+	if st := e.b.standingStatus(); len(st) != 1 || strings.Contains(st[0], "only") || !strings.Contains(st[0], "until the owner changes") {
+		t.Fatalf("status after the tick saved the revoke: %q", st)
+	}
+	restarted := newEnv(t)
+	restarted.store, restarted.b.store, restarted.b.stDir, restarted.b.stBox = e.store, e.store, e.b.stDir, box
+	tick(restarted, "2026-12-01 07:45")
+	if o, _ := outcome(t, restarted); !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) {
+		t.Fatalf("ran after a restart: %+v", o)
+	}
+}
+
+// A revoked rule the owner changed runs again; its activity (the same rule, day and outcome) then offers Revoke again,
+// and that revoke holds.
+func TestStandingResumedRuleCanBeRevokedAgain(t *testing.T) {
+	e, _ := standingEnv(t)
+	tick(e, "2026-11-30 07:45")
+	tag := standingTag(t, e)
+	if code, body := e.post("/u/"+tag+"/revoke", nil); code != 200 {
+		t.Fatalf("revoke: %d %s", code, body)
+	}
+	rules := []map[string]any{}
+	json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+	rules[0]["at"] = "Mon-Fri 07:50"
+	setRules(e, rules)
+	tick(e, "2026-11-30 07:50")
+	if o, _ := outcome(t, e); !o.Scheduled.Equal(at(t, "2026-11-30 07:50")) || uses(e) != 2 {
+		t.Fatalf("the changed rule didn't run: %+v", o)
+	}
+	if _, page := e.getPage("/u/" + tag); !strings.Contains(page, `id="revoke"`) || strings.Contains(page, "<b>Revoked.</b>") {
+		t.Fatalf("page after the changed rule ran:\n%s", page)
+	}
+	if code, body := e.getPage("/u/" + tag + "/state"); code != 200 || !strings.Contains(body, `"revoked":false`) {
+		t.Fatalf("state after the changed rule ran: %d %s", code, body)
+	}
+	if code, body := e.post("/u/"+tag+"/revoke", nil); code != 200 {
+		t.Fatalf("revoke again: %d %s", code, body)
+	}
+	tick(e, "2026-12-01 07:50")
+	if o, _ := outcome(t, e); !o.Scheduled.Equal(at(t, "2026-11-30 07:50")) {
+		t.Fatalf("ran after the second revoke: %+v", o)
+	}
+}
+
+// Revoke pauses the rule as it is in the control item now, not as it last ran: a rule the owner changed and then
+// revoked before its first run doesn't run. Also while opgate still has the rules from before the change cached.
+func TestStandingRevokeAfterAChangeBeforeItsRun(t *testing.T) {
+	for _, cached := range []bool{false, true} {
+		e, _ := standingEnv(t)
+		tick(e, "2026-11-30 07:45")
+		if cached {
+			e.b.stCacheFor = 10 * time.Minute
+			tick(e, "2026-11-30 07:46")
+		}
+		rules := []map[string]any{}
+		json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+		rules[0]["at"] = "Mon-Fri 07:50"
+		setRules(e, rules)
+		tick(e, "2026-11-30 07:47")
+		tag := standingTag(t, e)
+		if code, body := e.post("/u/"+tag+"/revoke", nil); code != 200 {
+			t.Fatalf("cached %v: revoke: %d %s", cached, code, body)
+		}
+		e.b.forgetStanding() // the cache ran out
+		tick(e, "2026-11-30 07:50")
+		if o, _ := outcome(t, e); !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) || uses(e) != 1 {
+			t.Fatalf("cached %v: the changed rule ran after the revoke: %+v, %d uses", cached, o, uses(e))
+		}
+		if _, page := e.getPage("/u/" + tag); !strings.Contains(page, "<b>Revoked.</b>") {
+			t.Fatalf("cached %v: page after the tick:\n%s", cached, page)
+		}
+	}
+}
+
+// When the tick saves a revoke the box couldn't keep, an open page hears of it: the change is published and the live
+// state says the revoke is kept now.
+func TestStandingRevokeSaveReachesOpenPage(t *testing.T) {
+	e, _ := standingEnv(t)
+	box := &saveFailBox{memBlobs: &memBlobs{}}
+	e.b.stBox = box
+	tick(e, "2026-11-30 07:45")
+	tag := standingTag(t, e)
+	box.err = errors.New("keychain locked")
+	if code, _ := e.post("/u/"+tag+"/revoke", nil); code != 400 {
+		t.Fatalf("revoke not saved: %d", code)
+	}
+	if _, body := e.getPage("/u/" + tag + "/state"); !strings.Contains(body, "keychain locked") {
+		t.Fatalf("state with the revoke not saved: %s", body)
+	}
+	ch, stop, _ := e.b.changes.subscribe()
+	defer stop()
+	box.err = nil
+	tick(e, "2026-11-30 12:00")
+	select {
+	case <-ch:
+	default:
+		t.Fatal("saving the revoke told no open page")
+	}
+	if _, body := e.getPage("/u/" + tag + "/state"); !strings.Contains(body, `"unkept":""`) || !strings.Contains(body, `"revoked":true`) {
+		t.Fatalf("state after the tick saved the revoke: %s", body)
+	}
+}
+
+// saveFailBox is a secret box that can be read but not written.
+type saveFailBox struct {
+	*memBlobs
+	err error
+}
+
+func (b saveFailBox) Save(name string, v []byte) error {
+	if b.err != nil {
+		return b.err
+	}
+	return b.memBlobs.Save(name, v)
+}
+
+// A revoke the secret box can't keep holds until opgate restarts, and Revoke, the page and the audit log say so; the
+// page offers Revoke again, which keeps it once the box works.
+func TestStandingRevokeNotSaved(t *testing.T) {
+	e, _ := standingEnv(t)
+	box := &saveFailBox{memBlobs: &memBlobs{}}
+	e.b.stBox = box
+	tick(e, "2026-11-30 07:45")
+	var tag string
+	e.b.mu.Lock()
+	for _, act := range e.b.activity {
+		if act.Kind == "standing" {
+			tag = act.Tag
+		}
+	}
+	e.b.mu.Unlock()
+	box.err = errors.New("keychain locked")
+	if code, body := e.post("/u/"+tag+"/revoke", nil); code != 400 || !strings.Contains(string(body), "only until opgate restarts") {
+		t.Fatalf("revoke not saved: %d %s", code, body)
+	}
+	if _, page := e.getPage("/u/" + tag); !strings.Contains(page, "Revoked until opgate restarts only:") ||
+		!strings.Contains(page, `id="revoke"`) || !strings.Contains(page, "keychain locked") {
+		t.Fatalf("page after an unsaved revoke:\n%s", page)
+	}
+	tick(e, "2026-12-01 07:45") // it holds until the restart
+	if o, _ := outcome(t, e); !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) {
+		t.Fatalf("ran after revoke: %+v", o)
+	}
+	box.err = nil
+	if code, body := e.post("/u/"+tag+"/revoke", nil); code != 200 {
+		t.Fatalf("revoke again: %d %s", code, body)
+	}
+	if _, page := e.getPage("/u/" + tag); strings.Contains(page, "only:") || strings.Contains(page, `id="revoke"`) {
+		t.Fatalf("page after the revoke was saved:\n%s", page)
+	}
+	restarted := newEnv(t)
+	restarted.store, restarted.b.store, restarted.b.stDir, restarted.b.stBox = e.store, e.store, e.b.stDir, box
+	tick(restarted, "2026-12-02 07:45")
+	if o, _ := outcome(t, restarted); !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) {
+		t.Fatalf("ran after a restart: %+v", o)
+	}
+}
+
+// Each of the two 01:15 when clocks go back gets its run on time, and the hour that doesn't exist in spring none.
+func TestHourlyScheduleAcrossDST(t *testing.T) {
+	la, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Skip(err)
+	}
+	sc, _ := parseSchedule(":15")
+	slots := func(from time.Time, hours int) []string {
+		var got []string
+		var last time.Time
+		for now := from; now.Before(from.Add(time.Duration(hours) * time.Hour)); now = now.Add(5 * time.Minute) {
+			slot, ok := sc.due(now.In(la))
+			if !ok || now.Before(slot) || now.Sub(slot) >= time.Hour {
+				t.Fatalf("at %s: slot %s, want the last :15 within the hour", now.In(la), slot.In(la))
+			}
+			if !slot.Equal(last) {
+				last = slot
+				got = append(got, slot.UTC().Format("15:04"))
+			}
+		}
+		return got
+	}
+	// 2026-11-01: 01:00-02:00 PDT (08:00-09:00 UTC), then 01:00-02:00 PST again (09:00-10:00 UTC)
+	if got := strings.Join(slots(time.Date(2026, 11, 1, 7, 20, 0, 0, time.UTC), 4), " "); got != "07:15 08:15 09:15 10:15 11:15" {
+		t.Errorf("fall back: %s", got)
+	}
+	// 2026-03-08: 02:00 PST becomes 03:00 PDT (10:00 UTC)
+	if got := strings.Join(slots(time.Date(2026, 3, 8, 8, 20, 0, 0, time.UTC), 3), " "); got != "08:15 09:15 10:15 11:15" {
+		t.Errorf("spring forward: %s", got)
+	}
 }
 
 func TestStandingRulesCheckedOneByOne(t *testing.T) {
@@ -552,11 +830,11 @@ func TestStandingRevokeStopsAQueuedRun(t *testing.T) {
 	}
 }
 
-// The revoke notice and the activity page say what the runs did and that the revoke lasts until opgate restarts.
+// The revoke notice and the activity page say what the runs did and that the revoke lasts until the rule changes.
 func TestStandingRevokeNoticeAndPage(t *testing.T) {
 	for outcome, want := range standingDone {
 		body := revokedBody(Activity{Kind: "standing", Outcome: outcome, Count: 1})
-		if !strings.HasPrefix(body, want+" 1×") || strings.Contains(body, "Used") || !strings.Contains(body, "until opgate restarts") ||
+		if !strings.HasPrefix(body, want+" 1×") || strings.Contains(body, "Used") || !strings.Contains(body, "also after opgate restarts, until the rule is changed") ||
 			!strings.Contains(body, "for good") {
 			t.Errorf("revoke notice for %q: %q", outcome, body)
 		}

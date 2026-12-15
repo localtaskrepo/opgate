@@ -67,8 +67,13 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   request is ever approved by a rule: agents get the script's output, not the values, and can't start a run. Every
   run is in the audit log and a notice. Revoke sets the rule's flag and stops its run in progress under the same
   lock a run takes before it reads the values, and returns only after that run ended: no run gets the values after
-  Revoke returns. The revoke lasts until opgate restarts; deleting the rule from the control item ends it for good.
-  Which scheduled time each rule last ran for is in the secret box, so no file in the standing folder can skip a run.
+  Revoke returns. The revoke lasts, also across restarts, until the owner changes the rule in the control item
+  after it (Revoke reads the rule first, so it also pauses a change that hasn't run yet);
+  deleting the rule ends it for good, and its revoke with it (only after the field was read: a failed read keeps it).
+  It is kept in the secret box, like which scheduled time each rule last ran for, so no file in the standing folder
+  can skip or resume a run; opgate reads the box before each run, and while it can't, no rule runs. If saving the
+  revoke fails, the page and `opgate status` say it holds only until opgate restarts and offer Revoke again; opgate
+  retries the save every tick, and both then say it holds.
   That folder's `.json` and `.out` are files of the user, which any process of the user can replace: the owner's
   record of a run is its notice and page.
 - **"Same again"** grants, for the time the owner picked, cover the same references from the same script (path and

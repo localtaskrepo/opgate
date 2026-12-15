@@ -302,6 +302,11 @@ func (b *Broker) handler() http.Handler {
 		}
 		if a.Kind == "standing" {
 			d.RevokeNote = standingRevokedNote
+			if a.Revoked {
+				b.mu.Lock()
+				d.Unkept = b.revokeUnkeptLocked(a.Rule) // the same state as `opgate status`, also after the tick saved it
+				b.mu.Unlock()
+			}
 		}
 		if !a.Until.IsZero() {
 			d.Until = a.Until.Local().Format("15:04")
@@ -317,7 +322,13 @@ func (b *Broker) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /u/{tag}/state", func(w http.ResponseWriter, req *http.Request) {
 		a, ok := b.getActivity(req.PathValue("tag"))
-		writeJSON(w, map[string]any{"found": ok, "count": a.Count, "revoked": a.Revoked}, nil)
+		unkept := ""
+		if a.Kind == "standing" && a.Revoked {
+			b.mu.Lock()
+			unkept = b.revokeUnkeptLocked(a.Rule)
+			b.mu.Unlock()
+		}
+		writeJSON(w, map[string]any{"found": ok, "count": a.Count, "revoked": a.Revoked, "unkept": unkept}, nil)
 	})
 	mux.HandleFunc("POST /u/{tag}/revoke", func(w http.ResponseWriter, req *http.Request) {
 		_, n, err := b.Revoke(req.PathValue("tag"), false)
@@ -394,6 +405,7 @@ type activityData struct {
 	A                    Activity
 	Go, KindLabel, Until string
 	RevokeNote           string // kind standing: what Revoke does and how long it lasts
+	Unkept               string // kind standing: why the revoke isn't saved for after a restart; Revoke again
 	Done                 string // what each counted entry was: "Used", or a standing run's outcome
 }
 

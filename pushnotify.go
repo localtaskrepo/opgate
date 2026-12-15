@@ -472,8 +472,8 @@ func revokedBody(a Activity) string {
 }
 
 // standingRevokedNote is what Revoke does to a standing rule, on the phone (notice, activity page) and in the status.
-const standingRevokedNote = "No scheduled runs until opgate restarts (a run in progress is stopped). To end the rule " +
-	"for good, delete it from the standing field of the opgate control item."
+const standingRevokedNote = "No scheduled runs, also after opgate restarts, until the rule is changed in the opgate " +
+	"control item (a run in progress is stopped). To end the rule for good, delete it from the item's standing field."
 
 // Test sends a test notice to one device.
 func (n *notifyRouter) Test(id string) error {

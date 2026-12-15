@@ -34,8 +34,9 @@ import (
 // outcome to <name>.json in the standing folder, and its stdout to <name>.out only when the run worked (exit 0, no
 // error); any other outcome removes <name>.out.
 // No agent can start a run or get the values: a request never matches a rule. Every run is audited and notified;
-// Revoke on its page stops a run in progress (or one about to start) and pauses the rule until opgate restarts; to end
-// it for good, the owner deletes it from the field. Changing the script changes its hash: the run is refused.
+// Revoke on its page stops a run in progress (or one about to start) and pauses the rule, also across restarts, until
+// the owner changes it in the field; to end it for good, the owner deletes it from the field. Changing the script
+// changes its hash: the run is refused.
 type standingRule struct {
 	Name   string   `json:"name"`
 	Script string   `json:"script"`
@@ -109,20 +110,22 @@ func parseSchedule(s string) (*schedule, error) {
 	return sc, nil
 }
 
-// due returns the scheduled time a run at now belongs to: today's, if today is a run day and now is at most
-// standingCatchUp after it. Hourly, the latest one at or before now (a missed hour is not run again), if its day
-// is a run day.
+// due returns the scheduled time a run at now belongs to, in now's location: today's, if today is a run day and now
+// is at most standingCatchUp after it. Hourly, the latest one at or before now (a missed hour is not run again), if
+// its day is a run day; counted from the start of now's hour, not from the wall clock, so each of the two hours
+// with the same clock time when clocks go back has its own run.
 func (sc *schedule) due(now time.Time) (time.Time, bool) {
-	now = now.Local()
-	y, m, d := now.Date()
 	if sc.hourly {
-		slot := time.Date(y, m, d, now.Hour(), sc.at, 0, 0, time.Local)
+		into := time.Duration(now.Minute())*time.Minute + time.Duration(now.Second())*time.Second +
+			time.Duration(now.Nanosecond())
+		slot := now.Add(time.Duration(sc.at)*time.Minute - into)
 		if now.Before(slot) {
 			slot = slot.Add(-time.Hour)
 		}
 		return slot, sc.days[slot.Weekday()]
 	}
-	slot := time.Date(y, m, d, sc.at/60, sc.at%60, 0, 0, time.Local)
+	y, m, d := now.Date()
+	slot := time.Date(y, m, d, sc.at/60, sc.at%60, 0, 0, now.Location())
 	if !sc.days[now.Weekday()] || now.Before(slot) || now.Sub(slot) > standingCatchUp {
 		return time.Time{}, false
 	}
@@ -216,18 +219,66 @@ func (b *Broker) standingRules(ctx context.Context) ([]standingRule, []error) {
 		return b.stCache, b.stErrs
 	}
 	raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/standing")
+	if err != nil && ctx.Err() != nil {
+		return nil, []error{fmt.Errorf("reading the standing rules: %w", err)} // not cached: try again next time
+	}
+	b.cacheStandingLocked(raw, err == nil)
+	return b.stCache, b.stErrs
+}
+
+// cacheStandingLocked keeps what a read of the field gave (b.stMu held); a field that wasn't read means no rules.
+func (b *Broker) cacheStandingLocked(raw string, read bool) {
 	var rules []standingRule
 	var errs []error
-	if err == nil {
+	var names map[string]bool
+	if read {
 		rules, errs = parseStanding(raw)
-	} else if ctx.Err() != nil {
-		return nil, []error{fmt.Errorf("reading the standing rules: %w", err)} // not cached: try again next time
+		names = fieldNames(raw)
 	}
 	for _, e := range errs {
 		log.Printf("standing: %v", e)
 	}
-	b.stCache, b.stErrs, b.stRead, b.stUntil = rules, errs, true, b.now().Add(b.stCacheFor)
-	return rules, errs
+	b.stCache, b.stErrs, b.stNames, b.stRead, b.stUntil = rules, errs, names, true, b.now().Add(b.stCacheFor)
+}
+
+// ruleVersionNow is the version of the rule in the control item, read now rather than from the cache: Revoke pauses
+// the rule as the owner last changed it, also before that change first ran. If the read fails, the cached rules
+// answer; "" when neither has the rule.
+func (b *Broker) ruleVersionNow(name string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+	defer cancel()
+	b.stMu.Lock()
+	defer b.stMu.Unlock()
+	if raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/standing"); err == nil {
+		b.cacheStandingLocked(raw, true)
+	}
+	for _, r := range b.stCache {
+		if r.Name == name {
+			return r.version()
+		}
+	}
+	return ""
+}
+
+// fieldNames is every rule name in the field, also of rules left out, or nil when the field isn't a JSON list.
+func fieldNames(raw string) map[string]bool {
+	names := map[string]bool{}
+	if strings.TrimSpace(raw) == "" {
+		return names
+	}
+	var list []json.RawMessage
+	if json.Unmarshal([]byte(raw), &list) != nil {
+		return nil
+	}
+	for _, m := range list {
+		var r struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(m, &r) == nil {
+			names[r.Name] = true
+		}
+	}
+	return names
 }
 
 // forgetStanding makes the next look at the rules read the control item again (`opgate reload`).
@@ -255,22 +306,33 @@ func (b *Broker) standingTick(now time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	rules, _ := b.standingRules(ctx)
 	cancel()
+	if b.loadRevokedRules() == nil {
+		b.retireRevokes()
+	}
+	defer func() {
+		if err := b.saveRevokedRules(); err != nil { // a changed or deleted rule is no longer revoked
+			log.Printf("standing: %v", err)
+		}
+	}()
 	for _, rule := range rules {
-		slot, ok := rule.sched.due(now)
-		if !ok || !b.loadLastSlots() {
+		slot, ok := rule.sched.due(now.Local())
+		if !ok || !b.loadLastSlots() || b.loadRevokedRules() != nil {
 			continue
 		}
 		b.mu.Lock()
-		skip := b.revokedRules[rule.Name] || b.stLast[rule.Name].Equal(slot)
-		var last map[string]time.Time
-		if !skip {
-			b.stLast[rule.Name] = slot
-			last = maps.Clone(b.stLast)
-		}
+		skip := b.ruleRevokedLocked(rule) || b.stLast[rule.Name].Equal(slot)
 		b.mu.Unlock()
 		if skip {
 			continue
 		}
+		if err := b.standingBoxErr(); err != nil { // read again for each run: the box may have locked since
+			log.Printf("standing %s: not run: %v", rule.Name, err)
+			continue
+		}
+		b.mu.Lock()
+		b.stLast[rule.Name] = slot
+		last := maps.Clone(b.stLast)
+		b.mu.Unlock()
 		if err := b.saveLastSlots(last); err != nil { // runs anyway: a second run after a restart beats a lost one
 			log.Printf("standing %s: saving the scheduled time: %v", rule.Name, err)
 		}
@@ -373,7 +435,11 @@ func (b *Broker) startRun(rule standingRule) (context.Context, *standingRun, boo
 	run := &standingRun{stop: stop, done: make(chan struct{})}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.revokedRules[rule.Name] {
+	if b.stVersion == nil {
+		b.stVersion = map[string]string{}
+	}
+	b.stVersion[rule.Name] = rule.version()
+	if b.ruleRevokedLocked(rule) {
 		stop(errStandingRevoked)
 		return ctx, run, false
 	}
@@ -382,6 +448,147 @@ func (b *Broker) startRun(rule standingRule) (context.Context, *standingRun, boo
 	}
 	b.stActive[rule.Name] = run
 	return ctx, run, true
+}
+
+// version tells one approval of a rule from the next: the owner changing any of its fields restores a revoked rule.
+func (r standingRule) version() string {
+	h := sha256.Sum256([]byte(strings.Join(append([]string{r.Script, r.SHA256, r.At}, r.Refs...), "\x00")))
+	return hex.EncodeToString(h[:])
+}
+
+// standingRevokedBlob is the secret box's entry with the revoked rules (JSON, name -> the version revoked). Not in
+// the standing folder: any process of the user can write that folder, and deleting a file there would resume a rule.
+const standingRevokedBlob = "standing-revoked"
+
+// ruleRevokedLocked says whether the owner revoked this version of the rule (b.mu held). A changed rule is no longer
+// revoked; standingTick saves that.
+func (b *Broker) ruleRevokedLocked(rule standingRule) bool {
+	v, ok := b.revokedRules[rule.Name]
+	if ok && v != rule.version() {
+		delete(b.revokedRules, rule.Name)
+		b.revokedDirty = true
+		return false
+	}
+	return ok
+}
+
+// revokeRuleLocked pauses this version of the rule, the one in the control item now, or the one that last ran when
+// that isn't known (b.mu held); saveRevokedRules keeps it.
+func (b *Broker) revokeRuleLocked(name, version string) {
+	if version == "" {
+		version = b.stVersion[name]
+	}
+	b.revokedRules[name] = version
+	b.revokedDirty = true
+}
+
+// retireRevokes forgets the revokes of rules the owner deleted from the field, so a rule added again under the same
+// name runs. Only after the field was read: a failed read must not end a revoke.
+func (b *Broker) retireRevokes() {
+	b.stMu.Lock()
+	names := b.stNames
+	b.stMu.Unlock()
+	if names == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for name := range b.revokedRules {
+		if !names[name] {
+			delete(b.revokedRules, name)
+			b.revokedDirty = true
+		}
+	}
+}
+
+// standingBoxErr says why no standing rule runs now: the secret box, which holds the revokes and the last scheduled
+// times, can't be read. It reads the box each time; a read that worked before says nothing about now.
+func (b *Broker) standingBoxErr() error {
+	if err := b.loadRevokedRules(); err != nil {
+		return err
+	}
+	if b.stBox == nil {
+		return nil
+	}
+	if _, err := b.stBox.Load(standingRevokedBlob); err != nil {
+		return fmt.Errorf("the secret box can't be read: %w", err)
+	}
+	return nil
+}
+
+// revokeUnkeptLocked says why the rule's revoke isn't in the secret box ("" when it is, or the rule isn't revoked):
+// such a revoke holds until opgate restarts only (b.mu held). The tick saves it again; once that works, it is kept.
+func (b *Broker) revokeUnkeptLocked(name string) string {
+	v, ok := b.revokedRules[name]
+	if !ok {
+		return ""
+	}
+	if kv, kept := b.revokedKept[name]; kept && kv == v {
+		return ""
+	}
+	if b.revokedErr != "" {
+		return b.revokedErr
+	}
+	return "not saved yet"
+}
+
+// loadRevokedRules reads the revoked rules from the secret box once. While the box can't be read, no rule runs: a
+// revoked one might.
+func (b *Broker) loadRevokedRules() error {
+	b.mu.Lock()
+	loaded := b.revokedRead
+	b.mu.Unlock()
+	if loaded {
+		return nil
+	}
+	got := map[string]string{}
+	if b.stBox != nil {
+		raw, err := b.stBox.Load(standingRevokedBlob)
+		if err == nil && raw != nil {
+			err = json.Unmarshal(raw, &got)
+		}
+		if err != nil {
+			return fmt.Errorf("reading the revoked standing rules: %w", err)
+		}
+	}
+	b.mu.Lock()
+	if !b.revokedRead {
+		b.revokedKept = maps.Clone(got)
+		maps.Copy(got, b.revokedRules) // a revoke since keeps its version
+		b.revokedRules, b.revokedRead = got, true
+	}
+	b.mu.Unlock()
+	return nil
+}
+
+// saveRevokedRules writes the revoked rules to the secret box if they changed. Saves are one at a time, each with the
+// state at its start, so the last one written is the newest.
+func (b *Broker) saveRevokedRules() error {
+	b.revokedSave.Lock()
+	defer b.revokedSave.Unlock()
+	b.mu.Lock()
+	dirty, rules := b.revokedDirty && b.revokedRead, maps.Clone(b.revokedRules)
+	b.revokedDirty = false
+	same := maps.Equal(rules, b.revokedKept)
+	b.mu.Unlock()
+	if !dirty || same || b.stBox == nil {
+		return nil
+	}
+	raw, err := json.Marshal(rules)
+	if err == nil {
+		err = b.stBox.Save(standingRevokedBlob, raw)
+	}
+	defer b.changes.publish() // open pages say whether the revoke is kept; runs after the unlock below
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil {
+		b.revokedDirty = true
+		err = fmt.Errorf("saving the revoked standing rules: %w", err)
+		b.revokedErr = err.Error()
+		return err
+	}
+	b.revokedKept, b.revokedErr = rules, ""
+	return nil
 }
 
 func (b *Broker) endRun(rule standingRule, run *standingRun) {
@@ -595,11 +802,18 @@ func (b *Broker) standingStatus() []string {
 	defer cancel()
 	rules, errs := b.standingRules(ctx)
 	var out []string
+	if err := b.standingBoxErr(); err != nil {
+		out = append(out, "no runs: "+err.Error())
+	}
 	for _, r := range rules {
 		line := r.describe(b.stDir)
 		b.mu.Lock()
-		if b.revokedRules[r.Name] {
-			line += " [revoked on the phone: no runs until opgate restarts; for good, the owner deletes the rule]"
+		switch revoked, why := b.ruleRevokedLocked(r), b.revokeUnkeptLocked(r.Name); {
+		case !revoked:
+		case why != "":
+			line += " [revoked on the phone until opgate restarts only (" + why + "); revoke again on its page to keep it]"
+		default:
+			line += " [revoked on the phone: no runs until the owner changes the rule; for good, the owner deletes it]"
 		}
 		b.mu.Unlock()
 		out = append(out, line)

@@ -338,7 +338,8 @@ if (act) {
   live(async () => {
     if (document.body.classList.contains('decided')) return;
     const s = await getJSON(`/u/${tag}/state`);
-    if (s.found && s.count === Number(act.dataset.count) && String(s.revoked) === act.dataset.revoked) return;
+    if (s.found && s.count === Number(act.dataset.count) && String(s.revoked) === act.dataset.revoked &&
+      s.unkept === act.dataset.unkept) return;
     if (document.querySelector('details[open], .open, .btn.busy')) stale(); else location.reload();
   });
   document.querySelectorAll('.uses .cmd').forEach(c => c.addEventListener('click', () => c.classList.toggle('open')));

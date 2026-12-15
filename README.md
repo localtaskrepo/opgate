@@ -71,8 +71,11 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   scheduled run (the overview lists a failed or refused run under "Needs attention" with its cause), and updates one
   notice per rule, day and outcome (used the values, failed after getting them, or didn't start; category "Standing
   rules", every run by default). Revoke on that notice or its page stops a run in progress (Revoke returns only
-  after it ended) and pauses the rule until opgate restarts, and both say so; delete it from the control item to end
-  it for good. `opgate status`, `opgate guide` and `opgate creds` list the rules.
+  after it ended) and pauses the rule, also across restarts, until the owner changes it in the control item (kept in
+  opgate's secret box; if saving fails, the page and `opgate status` say it holds only until opgate restarts, offer
+  Revoke again and opgate keeps trying to save it), and both say so; delete it from the control item to end it for
+  good (added again later, it runs). While the secret box can't be read, no rule runs and `opgate status` says so.
+  `opgate status`, `opgate guide` and `opgate creds` list the rules.
 - **Local vault** (`local://<vault>/<item>/<field>`): secrets that aren't in 1Password, asked for exactly like
   `op://` references (`read`, `run --env`, `run --proxy`, `ssh-add`, env files in `op run`) and approved the same
   way; they always go to the phone, as only the service has them (an `op run` whose env files or environment hold

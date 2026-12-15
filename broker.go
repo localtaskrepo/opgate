@@ -141,7 +141,12 @@ type Broker struct {
 	activity     map[string]*Activity // uses after an approval, by internal key (activity.go)
 	activityTags map[string]string    // random tag (page, notifications) -> internal key
 	revokedRefs  map[string]bool      // autoloaded keys revoked on the phone: not loaded again by reload
-	revokedRules map[string]bool      // standing rules revoked on the phone, by name: off until opgate restarts
+	revokedRules map[string]string    // standing rules revoked on the phone: name -> the version revoked (standing.go)
+	revokedRead  bool                 // revokedRules was read from the secret box (stBox)
+	revokedDirty bool                 // revokedRules changed since it was saved
+	revokedSave  sync.Mutex           // one save of revokedRules at a time
+	revokedKept  map[string]string    // what the secret box holds of revokedRules (read or last saved)
+	revokedErr   string               // why the last save of revokedRules failed ("": it worked)
 	ended        map[string]ended     // decided requests' outcomes for pages still showing them (events.go)
 	changes      changes              // wakes open pages (events.go)
 
@@ -155,6 +160,7 @@ type Broker struct {
 	stCache      []standingRule
 	stErrs       []error
 	stRead       bool
+	stNames      map[string]bool // every rule name in the field, also the ones left out; nil: the field wasn't read
 	stUntil      time.Time
 	stCacheFor   time.Duration        // how long the rules are cached (the service: 10 min; tests: 0)
 	stDir        string               // the runs' output (standing.go)
@@ -162,6 +168,7 @@ type Broker struct {
 	stBox        blobStore            // the secret box (nil: stLast in memory only)
 	stRuns       sync.WaitGroup
 	stActive     map[string]*standingRun // rule name -> its run in progress, guarded by mu (Revoke stops it)
+	stVersion    map[string]string       // rule name -> the version of its last run, guarded by mu (Revoke pauses it)
 	views        map[string]time.Time    // view token (cookie) -> until
 
 	dismissMu  sync.Mutex // dismissed.json
@@ -187,7 +194,7 @@ func newBroker(cfg Config, store SecretStore, n Notifier, keys *Agent, audit *Au
 	}
 	return &Broker{cfg: cfg, store: store, notify: n, keys: keys, hosts: sshHostKeys, wa: wa, audit: audit, now: time.Now,
 		pending: map[string]*Request{}, grants: map[string]*grant{}, revokedRefs: map[string]bool{},
-		revokedRules: map[string]bool{}, ended: map[string]ended{}}, nil
+		revokedRules: map[string]string{}, ended: map[string]ended{}}, nil
 }
 
 func randomID(n int) string {

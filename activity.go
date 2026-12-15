@@ -168,13 +168,28 @@ func (b *Broker) getActivity(tag string) (Activity, bool) {
 	}
 	c := *a
 	c.Uses = slices.Clone(a.Uses)
+	if c.Kind == "standing" && c.Revoked {
+		_, c.Revoked = b.revokedRules[c.Rule] // a changed or deleted rule's revoke ended: Revoke again
+	}
 	return c, true
 }
 
 func (b *Broker) activityURL(tag string) string { return b.cfg.PublicURL + "/u/" + tag }
 
 // Revoke ends what the activity allows; stop also ends running ssh sessions that used the key.
+// A standing rule's revoke is kept in the secret box; if that fails, it holds until opgate restarts and Revoke says so.
 func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
+	loadErr := b.loadRevokedRules() // before the lock: a rule revoked now is merged in once the box can be read
+	b.mu.Lock()
+	rule := ""
+	if a := b.activity[b.activityTags[tag]]; a != nil && a.Kind == "standing" {
+		rule = a.Rule
+	}
+	b.mu.Unlock()
+	version := ""
+	if rule != "" { // a 1Password read, so outside the lock
+		version = b.ruleVersionNow(rule)
+	}
 	b.mu.Lock()
 	a := b.activity[b.activityTags[tag]]
 	if a == nil {
@@ -186,8 +201,8 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 		b.revokedRefs[a.Ref] = true
 	}
 	var run *standingRun
-	if a.Kind == "standing" { // until opgate restarts; for good: delete the rule from the control item
-		b.revokedRules[a.Rule] = true
+	if a.Kind == "standing" { // until the owner changes the rule; for good: delete it from the control item
+		b.revokeRuleLocked(a.Rule, version)
 		run = b.stActive[a.Rule] // under the same lock as the flag: no run starts after this
 	}
 	if g := b.grants[a.GrantKey]; a.Kind == "grant" && g != nil && g.Until.Equal(a.Until) { // not a newer grant
@@ -222,8 +237,27 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 			}
 		}
 	}
+	var keepErr error // after the run stopped: saving waits for the secret box
+	if c.Kind == "standing" {
+		keepErr = loadErr
+		if keepErr == nil {
+			keepErr = b.saveRevokedRules()
+		} else {
+			b.mu.Lock()
+			b.revokedErr = keepErr.Error() // the page offers Revoke again; the tick saves it once the box works
+			b.mu.Unlock()
+		}
+		if keepErr != nil {
+			keepErr = fmt.Errorf("revoked only until opgate restarts (%w); revoke again", keepErr)
+		}
+	}
 	r := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: []string{c.Ref}, Reason: "revoked on the phone"}, ID: tag}
-	b.audit.Log(r, "revoked", "page", fmt.Sprintf("%s, stopped %d processes", c.Kind, stopped))
+	detail := fmt.Sprintf("%s, stopped %d processes", c.Kind, stopped)
+	if keepErr != nil { // the page shows the error; the notice would say the revoke outlasts a restart
+		b.audit.Log(r, "revoked", "page", detail+"; "+keepErr.Error())
+		return c, stopped, keepErr
+	}
+	b.audit.Log(r, "revoked", "page", detail)
 	if err := b.notify.Revoked(c); err != nil {
 		b.audit.Log(r, "notify-failed", "", err.Error())
 	}
