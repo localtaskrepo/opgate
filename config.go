@@ -24,7 +24,8 @@ var (
 	credsReg    = ""                      // opgate creds: the credential registry (~/ allowed; none: opgate creds is off)
 )
 
-// Config holds opgate's non-secret settings (~/.config/opgate/config.json; every field has a default).
+// Config holds opgate's non-secret settings (every field has a default; ~/.config/opgate/config.json can set only op_timeout and
+// away_idle, see loadConfig).
 // What may be released without an approval and which passkeys may approve is NOT configured here (a file agents
 // can edit) but in the 1Password item ControlItem, which only the owner can change.
 type Config struct {

@@ -71,7 +71,7 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   one goes through opgate in every mode, `touchid` included). The owner enters values on the page's **Local
   vault** (`/vault`) after the passkey unlock, never through the CLI or a file; the page lists names and change
   dates only, never a value, and each store, replace and delete is in the audit log by reference. The values are
-  one file, `~/.config/opgate/vault.sealed` (`vault_file`), sealed with AES-256-GCM under a random key in the
+  one file, `~/.config/opgate/vault.sealed`, sealed with AES-256-GCM under a random key in the
   build's keychain item, which also holds the file's version: a file that doesn't authenticate, an older copy or a
   missing file is refused as damaged until it is restored, which stops `local://` requests only. Names are exact
   (case included), up to 100 characters, without `/`; values up to 64 KB of text. A request for a value that isn't
@@ -228,7 +228,7 @@ item's access list, and with no Apple team ID it lists each build by its code ha
   sign a modified opgate with this key. Such a build still has a new code hash, so it gets the token only through a
   handover the owner approves with the passkey on the phone, or the prompt at the Mac. A rebuild you didn't start
   is a request you deny. The running opgate hands over only to a running process signed like itself whose
-  executable is the build named in the request (`handover.go`); the approval page shows the process chain.
+  executable is the build named in the request (`handover_darwin.go`); the approval page shows the process chain.
 - **One keychain item per build.** An item a build created itself it reads without a prompt, so each build keeps
   its store in its own item, account `store-<build>` (the first 24 hex digits of the executable's SHA-256). The
   serving build deletes the items of older builds (`security delete-generic-password`: the keychain API refuses even
@@ -293,8 +293,9 @@ The registry is a report only and never feeds approvals.
   `_darwin.go` (and `_unix.go`) files, listed in `platform.go`: the caller's process details, the secret box (the
   keychain item), presence at the computer, the service manager, the request socket, the paths of `op` and the
   logs, the macOS-only commands and the handover check. `GOOS=linux go build -gcflags=-e .` lists what is missing.
-- Sample pages to look at: `OPGATE_DUMP=<path prefix> go test -run TestDump .` writes the approval, overview and
-  settings pages as `<path prefix>-<name>.html`.
+- Sample pages to look at: `OPGATE_DUMP=<path prefix> go test -run TestDump .` writes the approval, activity,
+  standing, overview (locked and unlocked), settings and vault (locked, open, request, history) pages as
+  `<path prefix>-<name>.html`.
 
 ## License
 

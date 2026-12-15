@@ -13,7 +13,8 @@ phone with a passkey. How it works, install and configuration: [README.md](READM
 
 ## Differences from the global standards
 - Commits: commit only when asked. Public repo: the owner reviews every change before it is pushed.
-- Hooks: none installed; CI on GitHub is the gate (a public repo can't depend on paths on the owner's Mac).
+- Hooks: none tracked (a public repo can't depend on paths on the owner's Mac); the owner's shared gate pre-commit and
+  pre-push sit untracked in .git/hooks. CI on GitHub is the full check.
 
 ## Rules
 - Build values (owner, URLs, control item, signing identity) are compiled into the signed binary from

@@ -3,7 +3,7 @@ package main
 // All of opgate's keychain data (service account token, VAPID key, notification settings) lives in one item of
 // service appID (config.go). Each build keeps its own item, account "store-<build>" (buildID): an item a build
 // created itself it reads without a prompt, while an item of another build needs "Always Allow" at the Mac
-// (keychainwait.go), which nobody answers while the owner is away. A new build gets its item from the running one
+// (keychainwait_darwin.go), which nobody answers while the owner is away. A new build gets its item from the running one
 // (`opgate handover`, approved on the phone), or else copies the newest item of an older build once, after
 // that prompt. Builds before 0.23.0 shared one item "store"; builds before 0.18.2 kept one item per value, and the
 // first read of a value missing from the store copies it over from its old item.

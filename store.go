@@ -10,10 +10,10 @@ import (
 	onepassword "github.com/1password/onepassword-sdk-go"
 )
 
-// The service account token lives in the login keychain, in the item created by opgate itself (keychainstore.go), so macOS lets only
+// The service account token lives in the login keychain, in the item created by opgate itself (keychainstore_darwin.go), so macOS lets only
 // this binary read it without asking: anything else (an agent's `security find-generic-password`) gets a password
 // dialog, which nobody answers while the owner is away. A rebuilt binary is a different app to the keychain's
-// partition list: its first read asks at the Mac ("Always Allow"; keychainwait.go keeps opgate serving meanwhile).
+// partition list: its first read asks at the Mac ("Always Allow"; keychainwait_darwin.go keeps opgate serving meanwhile).
 // The keychain service is appID (config.go).
 const keychainAccount = "service-account-token"
 
