@@ -540,7 +540,7 @@ func serve() error {
 	b.push = notify
 	b.kcSnapshot = secretBoxSnapshot
 	b.passkeyCache = time.Minute
-	b.stCacheFor, b.stDir = 10*time.Minute, filepath.Join(filepath.Dir(cfg.AuditLog), "standing")
+	b.stCacheFor, b.stDir, b.stBox = 10*time.Minute, filepath.Join(filepath.Dir(cfg.AuditLog), "standing"), box
 	keys.OnUse = b.keyUsed
 	keys.OnRefuse = b.keyRefused
 	keys.OnUpstream = b.upstreamUsed

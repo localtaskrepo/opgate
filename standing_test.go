@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"os"
@@ -75,7 +76,7 @@ func standingEnv(t *testing.T) (*env, string) {
 	e := newEnv(t)
 	e.store.set(opsID, "review-agent")
 	e.store.set(opsKey, "ops-secret")
-	e.b.stDir = t.TempDir()
+	e.b.stDir, e.b.stBox = t.TempDir(), &memBlobs{}
 	script := filepath.Join(t.TempDir(), "ops-review.sh")
 	if err := os.WriteFile(script, []byte(opsScript), 0o700); err != nil {
 		t.Fatal(err)
@@ -161,8 +162,8 @@ func TestStandingRuleRunsTheScript(t *testing.T) {
 	if uses(e) != 1 {
 		t.Fatal("ran twice for one scheduled time")
 	}
-	restarted := newEnv(t) // a restarted service reads the last outcome
-	restarted.store, restarted.b.store, restarted.b.stDir = e.store, e.store, e.b.stDir
+	restarted := newEnv(t) // a restarted service reads the last scheduled time from the secret box
+	restarted.store, restarted.b.store, restarted.b.stDir, restarted.b.stBox = e.store, e.store, e.b.stDir, e.b.stBox
 	tick(restarted, "2026-11-30 08:30")
 	if uses(restarted) != 0 {
 		t.Fatal("ran again after a restart")
@@ -551,5 +552,34 @@ func TestGuideChecksTodaysOutcome(t *testing.T) {
 		if !strings.Contains(g, want) {
 			t.Errorf("guide lacks %q", want)
 		}
+	}
+}
+
+// An agent can write the standing folder: an outcome file it plants with the coming scheduled time doesn't skip
+// the run, after a restart either.
+func TestStandingPlantedOutcomeDoesNotSkipTheRun(t *testing.T) {
+	e, script := standingEnv(t)
+	planted := standingOutcome{Rule: "Ops review", Script: script, Scheduled: at(t, "2026-11-30 07:45"), Exit: 0}
+	if err := writeOutcome(e.b.stDir, "ops-review.json", planted); err != nil {
+		t.Fatal(err)
+	}
+	tick(e, "2026-11-30 07:50")
+	if o, out := outcome(t, e); uses(e) != 1 || o.Started.IsZero() || !strings.HasPrefix(out, "id=review-agent") {
+		t.Fatalf("the planted outcome skipped the run: %+v, %d uses", o, uses(e))
+	}
+
+	box := &memBlobs{fail: errors.New("keychain locked")}
+	e.b.stBox, e.b.stLast = box, nil // a restart while the secret box can't be read: no run, no guess from the file
+	if err := writeOutcome(e.b.stDir, "ops-review.json", standingOutcome{Scheduled: at(t, "2026-12-01 07:45")}); err != nil {
+		t.Fatal(err)
+	}
+	tick(e, "2026-12-01 07:50")
+	if uses(e) != 1 {
+		t.Fatal("ran while the secret box was unreadable")
+	}
+	box.fail = nil
+	tick(e, "2026-12-01 07:51")
+	if o, _ := outcome(t, e); uses(e) != 2 || o.Started.IsZero() {
+		t.Fatalf("no run once the secret box was readable again: %+v, %d uses", o, uses(e))
 	}
 }

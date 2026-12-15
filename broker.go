@@ -157,7 +157,8 @@ type Broker struct {
 	stUntil      time.Time
 	stCacheFor   time.Duration        // how long the rules are cached (the service: 10 min; tests: 0)
 	stDir        string               // the runs' output (standing.go)
-	stLast       map[string]time.Time // rule name -> the scheduled time it last ran for
+	stLast       map[string]time.Time // rule name -> the scheduled time it last ran for, kept in stBox
+	stBox        blobStore            // the secret box (nil: stLast in memory only)
 	stRuns       sync.WaitGroup
 	stActive     map[string]*standingRun // rule name -> its run in progress, guarded by mu (Revoke stops it)
 	views        map[string]time.Time    // view token (cookie) -> until

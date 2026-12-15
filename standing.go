@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -217,8 +218,9 @@ func (b *Broker) standingLoop() {
 	}
 }
 
-// standingTick starts the runs due at now: each rule once per scheduled time, also across restarts (the last
-// outcome file names its scheduled time).
+// standingTick starts the runs due at now: each rule once per scheduled time, also across restarts. The scheduled
+// time each rule last ran for is kept in the secret box, not in the standing folder: any process of the user can
+// write that folder, and an outcome file naming the coming time would otherwise skip the run.
 func (b *Broker) standingTick(now time.Time) {
 	if b.stDir == "" {
 		return
@@ -228,24 +230,22 @@ func (b *Broker) standingTick(now time.Time) {
 	cancel()
 	for _, rule := range rules {
 		slot, ok := rule.sched.due(now)
-		if !ok {
+		if !ok || !b.loadLastSlots() {
 			continue
 		}
 		b.mu.Lock()
-		if b.stLast == nil {
-			b.stLast = map[string]time.Time{}
-		}
-		last, seen := b.stLast[rule.Name]
-		if !seen {
-			last = b.readOutcome(rule).Scheduled
-		}
-		skip := b.revokedRules[rule.Name] || last.Equal(slot)
+		skip := b.revokedRules[rule.Name] || b.stLast[rule.Name].Equal(slot)
+		var last map[string]time.Time
 		if !skip {
 			b.stLast[rule.Name] = slot
+			last = maps.Clone(b.stLast)
 		}
 		b.mu.Unlock()
 		if skip {
 			continue
+		}
+		if err := b.saveLastSlots(last); err != nil { // runs anyway: a second run after a restart beats a lost one
+			log.Printf("standing %s: saving the scheduled time: %v", rule.Name, err)
 		}
 		b.stRuns.Add(1)
 		go func() {
@@ -255,7 +255,50 @@ func (b *Broker) standingTick(now time.Time) {
 	}
 }
 
-// standingOutcome is <name>.json: how the last run went (no values).
+// standingLastBlob is the secret box's entry with the scheduled time each rule last ran for (JSON, by rule name).
+const standingLastBlob = "standing-last"
+
+// loadLastSlots reads the scheduled times from the secret box on the first due rule. It reports false while the box
+// can't be read: the run waits for the next tick rather than run twice.
+func (b *Broker) loadLastSlots() bool {
+	b.mu.Lock()
+	loaded := b.stLast != nil
+	b.mu.Unlock()
+	if loaded {
+		return true
+	}
+	last := map[string]time.Time{}
+	if b.stBox != nil {
+		raw, err := b.stBox.Load(standingLastBlob)
+		if err == nil && raw != nil {
+			err = json.Unmarshal(raw, &last)
+		}
+		if err != nil {
+			log.Printf("standing: reading the last scheduled times: %v", err)
+			return false
+		}
+	}
+	b.mu.Lock()
+	if b.stLast == nil {
+		b.stLast = last
+	}
+	b.mu.Unlock()
+	return true
+}
+
+func (b *Broker) saveLastSlots(last map[string]time.Time) error {
+	if b.stBox == nil {
+		return nil
+	}
+	raw, err := json.Marshal(last)
+	if err != nil {
+		return err
+	}
+	return b.stBox.Save(standingLastBlob, raw)
+}
+
+// standingOutcome is <name>.json: how the last run went (no values). It is for agents and tools, which can write it
+// too; the owner's record of a run is its notice and page.
 type standingOutcome struct {
 	Rule      string    `json:"rule"`
 	Script    string    `json:"script"`
@@ -266,14 +309,6 @@ type standingOutcome struct {
 	Exit      int       `json:"exit"`            // the script's exit status; -1: it didn't run or was killed
 	Error     string    `json:"error,omitempty"` // why it failed
 	Output    string    `json:"output"`          // the file with its stdout; stderr is discarded, as it may echo a value
-}
-
-func (b *Broker) readOutcome(rule standingRule) standingOutcome {
-	var o standingOutcome
-	if raw, err := os.ReadFile(filepath.Join(b.stDir, rule.slug()+".json")); err == nil {
-		_ = json.Unmarshal(raw, &o)
-	}
-	return o
 }
 
 // A standing run's outcome (Activity.Outcome).
