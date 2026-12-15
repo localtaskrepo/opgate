@@ -79,7 +79,7 @@ func (b *Broker) handleClient(c net.Conn) {
 				refs = append(refs, short(ref, 200))
 			}
 		}
-		r := &Request{RequestIn: RequestIn{Kind: "secrets", Refs: refs, Reason: short(in.Reason, 300), Cwd: in.Cwd},
+		r := &Request{RequestIn: RequestIn{Kind: "secrets", Refs: refs, Reason: short(joinRuns(in.Reason, in.Runs), 300), Cwd: in.Cwd},
 			ID: randomID(12), Caller: argsOf(peerProcs(c))}
 		b.audit.Log(r, "routed", in.Route, "")
 		send(clientMsg{Event: "ok"})

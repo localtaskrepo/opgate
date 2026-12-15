@@ -39,6 +39,7 @@ type RequestIn struct {
 	Route  string        `json:"route,omitempty"` // record: how the client got the values (record.go)
 	Host   string        `json:"host,omitempty"`  // ssh: the only host the key may sign for (hostbind.go)
 	Proxy  *ProxySpec    `json:"proxy,omitempty"` // secrets: keep the values in opgate, add them on the way out (proxy.go)
+	Runs   string        `json:"runs,omitempty"`  // opgate run: the command that gets the values (joinRuns)
 }
 
 // Request is a pending or decided request. Caller is filled in by the server (peer process chain), not the client.
@@ -195,6 +196,7 @@ func randomID(n int) string {
 
 // validate checks a request before anyone is bothered with it.
 func (b *Broker) validate(in *RequestIn) error {
+	in.Reason, in.Runs = joinRuns(in.Reason, in.Runs), ""
 	if in.Kind != KindSSH && in.Host != "" {
 		return errors.New("--host is for ssh-add only")
 	}

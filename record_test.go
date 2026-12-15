@@ -68,12 +68,12 @@ func TestRoutesAndKeyUsesInHistory(t *testing.T) {
 	t.Setenv("OPGATE_REAL_OP", fakeOp(t, false))
 	t.Setenv("OPGATE_MODE", ModeAuto)
 	t.Setenv("OPGATE_PRESENCE", "present")
-	if _, err := resolve(cfg, []string{"op://Agents/Cloudflare/credential"}, "list zones via Touch ID", ""); err != nil {
+	if _, err := resolve(cfg, []string{"op://Agents/Cloudflare/credential"}, "list zones via Touch ID", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	recordRoute(cfg, RouteOpPassthrough, nil, "op item list")
-	recordRoute(cfg, RouteOpAway, nil, "op item get")
-	recordRoute(cfg, "made-up", nil, "should be ignored")
+	recordRoute(cfg, RouteOpPassthrough, nil, "op item list", "")
+	recordRoute(cfg, RouteOpAway, nil, "op item get", "")
+	recordRoute(cfg, "made-up", nil, "should be ignored", "")
 	e.b.keyUsed(keyMeta{Ref: "op://Agents/opgate build key/private key", Loaded: time.Now()}, "SHA256:m",
 		procsFromArgs([]string{"/usr/bin/ssh nas true", "-zsh"}), false)
 	e.b.upstreamUsed("owner@example SSH", procsFromArgs([]string{"/usr/bin/ssh tablet uptime", "-zsh"}))

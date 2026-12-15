@@ -26,7 +26,7 @@ var (
 
 // recordRoute tells the service (best effort, never blocks for long) so it lands in the audit log with the asking
 // process chain from the kernel. Without a running service nothing is recorded.
-func recordRoute(cfg Config, route string, refs []string, reason string) {
+func recordRoute(cfg Config, route string, refs []string, reason, runs string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	c, err := (&net.Dialer{}).DialContext(ctx, "unix", cfg.Socket)
@@ -38,7 +38,7 @@ func recordRoute(cfg Config, route string, refs []string, reason string) {
 		return
 	}
 	cwd, _ := os.Getwd()
-	b, _ := json.Marshal(RequestIn{Kind: "record", Route: route, Refs: refs, Reason: reason, Cwd: cwd})
+	b, _ := json.Marshal(RequestIn{Kind: "record", Route: route, Refs: refs, Reason: reason, Runs: runs, Cwd: cwd})
 	if _, err := c.Write(append(b, '\n')); err != nil {
 		return
 	}

@@ -98,13 +98,13 @@ func TestModes(t *testing.T) {
 	// touchid: 1Password only
 	t.Setenv("OPGATE_REAL_OP", fakeOp(t, false))
 	t.Setenv("OPGATE_MODE", ModeTouchID)
-	if v, err := resolve(cfg, []string{ref}, "a long enough reason", ""); err != nil || v[ref] != "from-op" {
+	if v, err := resolve(cfg, []string{ref}, "a long enough reason", "", ""); err != nil || v[ref] != "from-op" {
 		t.Fatalf("touchid: %v %v", v, err)
 	}
 	// auto, owner at the Mac, 1Password answers: no phone
 	t.Setenv("OPGATE_MODE", ModeAuto)
 	t.Setenv("OPGATE_PRESENCE", "present")
-	if v, err := resolve(cfg, []string{ref}, "a long enough reason", ""); err != nil || v[ref] != "from-op" {
+	if v, err := resolve(cfg, []string{ref}, "a long enough reason", "", ""); err != nil || v[ref] != "from-op" {
 		t.Fatalf("auto/op: %v %v", v, err)
 	}
 	// auto, 1Password silent: the phone is asked after the timeout
@@ -119,7 +119,7 @@ func TestModes(t *testing.T) {
 		}
 	}()
 	start := time.Now()
-	v, err := resolve(cfg, []string{ref}, "a long enough reason", "")
+	v, err := resolve(cfg, []string{ref}, "a long enough reason", "", "")
 	if err != nil || v[ref] != "cf-secret" || time.Since(start) < 300*time.Millisecond {
 		t.Fatalf("auto/fallback: %v %v after %s", v, err, time.Since(start))
 	}
@@ -135,7 +135,7 @@ func TestModes(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 	}()
-	if v, err := resolve(cfg, []string{ref}, "a long enough reason", ""); err != nil || v[ref] != "cf-secret" {
+	if v, err := resolve(cfg, []string{ref}, "a long enough reason", "", ""); err != nil || v[ref] != "cf-secret" {
 		t.Fatalf("auto/away: %v %v", v, err)
 	}
 	// mode file
@@ -332,7 +332,7 @@ func TestAwayNote(t *testing.T) {
 	ref := "op://Agents/Cloudflare/credential"
 
 	errOut, _ := captureStderr(t, func() int {
-		if _, err := resolve(cfg, []string{ref}, "test (runs: true)", ""); err == nil {
+		if _, err := resolve(cfg, []string{ref}, "test", "true", ""); err == nil {
 			t.Error("a too-short reason passes")
 		}
 		return 0
@@ -351,7 +351,7 @@ func TestAwayNote(t *testing.T) {
 		}
 	}()
 	errOut, _ = captureStderr(t, func() int {
-		if v, err := resolve(cfg, []string{ref}, "a long enough reason", ""); err != nil || v[ref] != "cf-secret" {
+		if v, err := resolve(cfg, []string{ref}, "a long enough reason", "", ""); err != nil || v[ref] != "cf-secret" {
 			t.Errorf("away: %v %v", v, err)
 		}
 		return 0

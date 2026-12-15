@@ -44,7 +44,7 @@ func runProxied(envs []string, spec *ProxySpec, argv []string, reason, cwd strin
 
 func runProxiedOn(c net.Conn, vars map[string]string, refs []string, spec *ProxySpec, path string, argv []string,
 	reason, cwd string) (int, error) {
-	in := RequestIn{Kind: KindSecrets, Refs: refs, Reason: reason + " (runs: " + short(strings.Join(argv, " "), 200) + ")",
+	in := RequestIn{Kind: KindSecrets, Refs: refs, Reason: reason, Runs: short(strings.Join(argv, " "), 200),
 		Cwd: cwd, Proxy: spec}
 	res, err := requestOn(c, in, "")
 	if err != nil {

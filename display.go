@@ -149,6 +149,17 @@ func shortHome(p string) string {
 // runsSuffix is what `opgate run` adds to the agent's reason: " (runs: <command>)".
 var runsSuffix = regexp.MustCompile(`\s*\(runs: (.*)\)\s*$`)
 
+// joinRuns appends the command `opgate run` sent in its own request field to the reason as " (runs: <command>)",
+// which the pages show as the command that gets the secrets. A reason that already ends in that form gets brackets
+// instead, so a client can't name a command it doesn't run.
+func joinRuns(reason, runs string) string {
+	reason = runsSuffix.ReplaceAllString(reason, " [runs: $1]")
+	if runs != "" {
+		reason += " (runs: " + runs + ")"
+	}
+	return reason
+}
+
 // splitReason separates the agent's own words from the command `opgate run` appended to them, so the pages show the
 // reason once and the command where commands go. Paths in the reason are shortened like in commands.
 func splitReason(reason string) (why, runs string) {

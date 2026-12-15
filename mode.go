@@ -135,8 +135,8 @@ func present(cfg Config) (bool, string) {
 func serviceUp(cfg Config) bool { return requestsUp(cfg.Socket) }
 
 // resolve fetches refs the way the mode says. Every route change is told on stderr, so the agent (and the log of
-// its session) can see where the secret came from.
-func resolve(cfg Config, refs []string, reason, cwd string) (map[string]string, error) {
+// its session) can see where the secret came from. runs is the command `opgate run` starts with the values, else "".
+func resolve(cfg Config, refs []string, reason, runs, cwd string) (map[string]string, error) {
 	mode, up := currentMode(), serviceUp(cfg)
 	// why the phone is asked: told once the broker has taken the request, not before it refuses it
 	note := ""
@@ -165,17 +165,17 @@ func resolve(cfg Config, refs []string, reason, cwd string) (map[string]string, 
 		vals, err := opRead(ctx, cfg, refs)
 		cancel()
 		if err == nil {
-			recordRoute(cfg, Route1Password, refs, reason)
+			recordRoute(cfg, Route1Password, refs, reason, runs)
 			return vals, nil
 		}
 		if mode == ModeTouchID {
-			recordRoute(cfg, Route1PasswordFailed, refs, reason)
+			recordRoute(cfg, Route1PasswordFailed, refs, reason, runs)
 			return nil, err
 		}
 		fmt.Fprintf(os.Stderr, "opgate: 1Password: %v\n", err)
 		note = "asking the owner on the phone instead"
 	}
-	res, err := request(RequestIn{Kind: KindSecrets, Refs: refs, Reason: reason, Cwd: cwd}, note)
+	res, err := request(RequestIn{Kind: KindSecrets, Refs: refs, Reason: reason, Runs: runs, Cwd: cwd}, note)
 	if err != nil {
 		return nil, err
 	}

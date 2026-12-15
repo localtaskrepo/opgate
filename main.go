@@ -95,7 +95,7 @@ func main() {
 			err = errors.New("usage: opgate read --reason TEXT op://<vault>/<item>/<field> | local://<vault>/<item>/<field> [more references]")
 			break
 		}
-		vals, err = resolve(cfg, fs.Args(), *reason, cwd)
+		vals, err = resolve(cfg, fs.Args(), *reason, "", cwd)
 		for _, ref := range fs.Args() { // check all first: print nothing rather than half
 			if err == nil && fs.NArg() > 1 && strings.Contains(vals[ref], "\n") {
 				err = fmt.Errorf("%s has several lines: read it on its own", ref)
@@ -228,7 +228,7 @@ func run(envs []string, argv []string, reason, cwd string) error {
 	}
 	cfg, _ := loadConfig()
 	env, err := runEnv(environ, nil, func(refs []string) (map[string]string, error) {
-		return resolve(cfg, refs, reason+" (runs: "+short(strings.Join(argv, " "), 200)+")", cwd)
+		return resolve(cfg, refs, reason, short(strings.Join(argv, " "), 200), cwd)
 	})
 	if err != nil {
 		return err

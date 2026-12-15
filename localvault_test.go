@@ -206,7 +206,7 @@ func TestLocalRefThroughApprovalAndGrant(t *testing.T) {
 func TestResolveSendsLocalRefsToTheService(t *testing.T) {
 	cfg := defaultConfig()
 	cfg.Socket = filepath.Join(t.TempDir(), "none.sock")
-	_, err := resolve(cfg, []string{"local://home/a/b"}, "test the routing", t.TempDir())
+	_, err := resolve(cfg, []string{"local://home/a/b"}, "test the routing", "", t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), "need the opgate service") {
 		t.Fatalf("want the service error, got %v", err)
 	}

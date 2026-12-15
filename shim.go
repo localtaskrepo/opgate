@@ -35,11 +35,11 @@ func opShim(cfg Config, args []string) int {
 			reason = what + ": " + reason
 		}
 		if why, away := awayForTouchID(cfg, args); away {
-			recordRoute(cfg, RouteOpAway, refs, reason)
+			recordRoute(cfg, RouteOpAway, refs, reason, "")
 			fmt.Fprintf(os.Stderr, awayHint, why, what)
 			return 1
 		}
-		recordRoute(cfg, RouteOpPassthrough, refs, reason)
+		recordRoute(cfg, RouteOpPassthrough, refs, reason, "")
 		err := syscall.Exec(real, append([]string{"op"}, args...), os.Environ())
 		fmt.Fprintln(os.Stderr, "op (opgate):", err)
 		return 1
@@ -221,7 +221,7 @@ func shimItemGet(cfg Config, p *itemGetArgs) error {
 		return err
 	}
 	cwd, _ := os.Getwd()
-	vals, err := resolve(cfg, refs, reason, cwd)
+	vals, err := resolve(cfg, refs, reason, "", cwd)
 	if err != nil {
 		return err
 	}
@@ -339,7 +339,7 @@ func shimRead(cfg Config, p *readArgs) error {
 		return err
 	}
 	cwd, _ := os.Getwd()
-	vals, err := resolve(cfg, []string{p.Ref}, reason, cwd)
+	vals, err := resolve(cfg, []string{p.Ref}, reason, "", cwd)
 	if err != nil {
 		return err
 	}
@@ -472,7 +472,7 @@ func shimRun(cfg Config, p *runArgs) error {
 		if err != nil {
 			return nil, err
 		}
-		return resolve(cfg, refs, reason, cwd)
+		return resolve(cfg, refs, reason, "", cwd)
 	})
 	if err != nil {
 		return err

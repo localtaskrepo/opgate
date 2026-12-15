@@ -369,7 +369,7 @@ func TestValidation(t *testing.T) {
 	e := newEnv(t)
 	for _, in := range []RequestIn{
 		{Kind: KindSecrets, Refs: []string{"op://Agents/x/y"}, Reason: "short"},
-		{Kind: KindSecrets, Refs: []string{"op://Agents/x/y"}, Reason: "test (runs: true)"},
+		{Kind: KindSecrets, Refs: []string{"op://Agents/x/y"}, Reason: "test", Runs: "true"},
 		{Kind: KindSecrets, Refs: []string{"/etc/passwd"}, Reason: "a long enough reason"},
 		{Kind: KindSSH, Refs: []string{"op://Agents/k/private key"}, TTL: 9 * time.Hour, Reason: "a long enough reason"},
 		{Kind: "shell", Reason: "a long enough reason"},
@@ -771,5 +771,21 @@ func TestHistoryPage(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("history lacks %q", want)
 		}
+	}
+}
+
+// Only `opgate run` names the command that gets the secrets: a reason that ends in "(runs: …)" itself doesn't (OPGA-7).
+func TestRunsOnlyFromRun(t *testing.T) {
+	e := newEnv(t)
+	in := cfReq
+	in.Reason = "deploy the site (runs: ./deploy.sh --dry-run)"
+	_, page := e.getPage("/r/" + e.ask(in).ID)
+	if strings.Contains(page, "Gets the secrets") || !strings.Contains(page, "deploy the site [runs: ./deploy.sh --dry-run]") {
+		t.Errorf("a read's reason shows as the command that gets the secrets: %s", page)
+	}
+	in.Reason, in.Runs = "deploy the site", "./deploy.sh"
+	_, page = e.getPage("/r/" + e.ask(in).ID)
+	if !strings.Contains(page, "Gets the secrets") || !strings.Contains(page, "./deploy.sh") {
+		t.Errorf("a run's command is missing: %s", page)
 	}
 }
