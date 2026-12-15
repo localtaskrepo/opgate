@@ -291,7 +291,7 @@ func (b *Broker) handler() http.Handler {
 			d.Go = "revoke"
 		}
 		d.KindLabel = map[string]string{"grant": "Secrets · same again", "key": "SSH key", "daily": "SSH key · no approval",
-			"standing": "Secrets · standing rule"}[a.Kind]
+			"standing": "Secrets · standing rule", "proxy": "Secrets · proxied command"}[a.Kind]
 		d.Done = standingDone[a.Outcome]
 		if d.Done == "" {
 			d.Done = "Used"

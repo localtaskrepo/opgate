@@ -31,8 +31,12 @@ import (
 // and HTTPS_PROXY pointing at a listener of its own; for the approved hosts the listener terminates TLS with a
 // throwaway CA (name-constrained to those hosts, its key only in memory), puts the value in place of the
 // placeholder in the approved headers and sends the request on. Every other host is tunnelled unchanged, so it
-// only ever sees the placeholder. The listener closes when the command exits (the client hangs up), at the latest
-// after MaxSSHTTL.
+// only ever sees the placeholder. The listener closes when the command exits (the client hangs up), when the owner
+// revokes it on the phone (the overview lists it like a grant, with its uses), at the latest after the duration the
+// owner picked or maxProxyTTL.
+
+// maxProxyTTL caps a proxied command's session at the longest "same again" the owner can pick for secrets.
+var maxProxyTTL = slices.Max(grantChoices)
 
 // ProxySpec is where a proxied request's values may go.
 type ProxySpec struct {
@@ -135,12 +139,21 @@ type proxySession struct {
 	leafMu  sync.Mutex
 	leaves  map[string]*tls.Certificate
 	started time.Time
+	until   time.Time
+	seed    Activity  // the session's activity (overview, uses, Revoke)
+	noticed time.Time // the last use notice (at most one a minute)
 	timer   *time.Timer
 	proxy   *httputil.ReverseProxy
 }
 
-// startProxy opens a listener for an approved proxied request; vals are its values by reference.
-func (b *Broker) startProxy(r *Request, vals map[string]string) (*ProxyGrant, error) {
+func proxyActivityKey(id string) string { return "proxy|" + id }
+
+// startProxy opens a listener for an approved proxied request for ttl (0 or more than maxProxyTTL: maxProxyTTL);
+// vals are its values by reference.
+func (b *Broker) startProxy(r *Request, vals map[string]string, ttl time.Duration) (*ProxyGrant, error) {
+	if ttl <= 0 || ttl > maxProxyTTL {
+		ttl = maxProxyTTL
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -154,7 +167,9 @@ func (b *Broker) startProxy(r *Request, vals map[string]string) (*ProxyGrant, er
 		return nil, err
 	}
 	s := &proxySession{b: b, r: r, token: randomID(16), spec: *r.Proxy, values: map[string]string{}, conns: map[net.Conn]struct{}{}, ln: ln, key: key, ca: ca,
-		leaves: map[string]*tls.Certificate{}, started: b.now()}
+		leaves: map[string]*tls.Certificate{}, started: b.now(), until: b.now().Add(ttl)}
+	s.seed = Activity{Kind: "proxy", Title: pageTitle(r), Ref: strings.Join(r.Refs, ", "), ProxyID: r.ID, Until: s.until}
+	b.ensureActivity(proxyActivityKey(r.ID), s.seed)
 	g := &ProxyGrant{URL: "http://opgate:" + s.token + "@" + ln.Addr().String(), CA: caPEM, Placeholders: map[string]string{}, token: s.token}
 	for _, ref := range r.Refs {
 		ph := "opgate-placeholder-" + randomID(16)
@@ -171,7 +186,7 @@ func (b *Broker) startProxy(r *Request, vals map[string]string) (*ProxyGrant, er
 	}
 	h.sessions[s.token] = s
 	h.mu.Unlock()
-	s.timer = time.AfterFunc(b.cfg.MaxSSHTTL.Duration, func() { b.stopProxy(s.token, "time is up") })
+	s.timer = time.AfterFunc(ttl, func() { b.stopProxy(s.token, "time is up") })
 	go s.serve()
 	return g, nil
 }
@@ -199,6 +214,48 @@ func (b *Broker) stopProxy(token, why string) {
 		tr.CloseIdleConnections()
 	}
 	b.audit.Log(s.r, "proxy-closed", "", why+", open "+b.now().Sub(s.started).Round(time.Second).String())
+	b.changes.publish()
+}
+
+// stopProxyID closes the session of request id (Revoke on the phone; the activity has the request ID, not the token).
+func (b *Broker) stopProxyID(id, why string) {
+	for _, s := range b.proxySessions() {
+		if s.r.ID == id {
+			b.stopProxy(s.token, why)
+		}
+	}
+}
+
+// proxySessions are the open sessions, oldest first.
+func (b *Broker) proxySessions() []*proxySession {
+	h := &b.proxy
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []*proxySession
+	for _, s := range h.sessions {
+		out = append(out, s)
+	}
+	slices.SortFunc(out, func(a, c *proxySession) int { return a.started.Compare(c.started) })
+	return out
+}
+
+// used records a request that got the values: the session's activity and its use notice, at most one a minute.
+func (s *proxySession) used(what string) {
+	now := s.b.now()
+	d := askerOf(s.r)
+	act := s.b.recordUse(proxyActivityKey(s.r.ID), s.seed, Use{Time: now, Agent: d.Agent, Command: what,
+		Context: agentCommand(s.r.Caller), Folder: s.r.Cwd, Project: d.Project, Root: d.Root, Chain: s.r.Caller})
+	s.mu.Lock()
+	notify := act.Count == 1 || now.Sub(s.noticed) >= time.Minute
+	if notify {
+		s.noticed = now
+	}
+	s.mu.Unlock()
+	if notify {
+		if err := s.b.notify.Used(act, s.b.activityURL(act.Tag)); err != nil {
+			s.b.audit.Log(s.r, "notify-failed", "", err.Error())
+		}
+	}
 }
 
 // proxyStatus lists the open sessions (opgate status; no values, no tokens).
@@ -397,8 +454,9 @@ func (s *proxySession) rewrite(pr *httputil.ProxyRequest) {
 	}
 	if len(used) > 0 {
 		slices.Sort(used)
-		s.b.audit.Log(s.r, "proxied", "", fmt.Sprintf("%s https://%s%s (%s)", pr.In.Method, pr.In.URL.Host,
-			short(pr.In.URL.Path, 200), strings.Join(slices.Compact(used), ", ")))
+		what := fmt.Sprintf("%s https://%s%s", pr.In.Method, pr.In.URL.Host, short(pr.In.URL.Path, 200))
+		s.b.audit.Log(s.r, "proxied", "", what+" ("+strings.Join(slices.Compact(used), ", ")+")")
+		s.used(what)
 	}
 }
 

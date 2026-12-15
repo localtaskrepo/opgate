@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -292,5 +293,64 @@ func TestProxySpecAndGrants(t *testing.T) {
 	proxied := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}, Proxy: &p}}
 	if grantKey(plain) == grantKey(proxied) {
 		t.Fatal("a proxied approval's grant would release the plain value")
+	}
+}
+
+// The overview lists an open proxy session with its end, uses notify, and Revoke on its tag closes the listener.
+func TestProxyListedAndRevokedFromPhone(t *testing.T) {
+	e, _, _, _ := proxyEnvTest(t)
+	g := startSession(t, e, ProxySpec{Hosts: []string{"api.example.test"}, Headers: []string{"x-api-key"}})
+	var item activeItem
+	for _, it := range e.b.activeNow(time.Now()) {
+		if it.Kind == "Secrets · proxied command" {
+			item = it
+		}
+	}
+	if item.Tag == "" {
+		t.Fatalf("proxy session not on the overview: %+v", e.b.activeNow(time.Now()))
+	}
+	if left := time.Until(time.UnixMilli(item.Until)); left > maxProxyTTL || left < maxProxyTTL-time.Minute {
+		t.Fatalf("a session approved without a duration ends in %v, want the %v cap", left, maxProxyTTL)
+	}
+	ca := x509.NewCertPool()
+	ca.AppendCertsFromPEM([]byte(g.CA))
+	c := proxyClient(g, ca)
+	get(t, c, "https://api.example.test/", g.Placeholders[proxyRef])
+	get(t, c, "https://api.example.test/", g.Placeholders[proxyRef])
+	a, _ := e.b.getActivity(item.Tag)
+	e.note.mu.Lock()
+	notices := slices.Clone(e.note.done)
+	e.note.mu.Unlock()
+	if a.Count != 2 || !slices.Contains(notices, "used 1") || slices.Contains(notices, "used 2") {
+		t.Fatalf("uses %d, notices %v: want 2 uses and one notice", a.Count, notices)
+	}
+	if _, _, err := e.b.Revoke(item.Tag, false); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.b.proxyStatus(); len(s) > 0 {
+		t.Fatalf("proxy still open after Revoke: %v", s)
+	}
+	if conn, err := net.Dial("tcp", strings.SplitN(g.URL, "@", 2)[1]); err == nil {
+		conn.Close()
+		t.Fatal("the listener still accepts after Revoke")
+	}
+	for _, it := range e.b.activeNow(time.Now()) {
+		if it.Tag == item.Tag {
+			t.Fatal("a revoked proxy session is still on the overview")
+		}
+	}
+}
+
+// The duration the owner picks caps the session.
+func TestProxyEndsAfterPickedDuration(t *testing.T) {
+	e, _, _, _ := proxyEnvTest(t)
+	r := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}, Reason: "call the API through the proxy",
+		Proxy: &ProxySpec{Hosts: []string{"api.example.test"}}})
+	e.b.decide(r, Result{Status: "approved", By: "test", Grant: 15 * time.Minute})
+	res := e.b.Wait(context.Background(), r)
+	t.Cleanup(func() { e.b.stopProxy(res.Proxy.token, "test over") })
+	s := e.b.proxySessions()
+	if len(s) != 1 || time.Until(s[0].until) > 15*time.Minute {
+		t.Fatalf("sessions %v: want one that ends within 15 min", s)
 	}
 }

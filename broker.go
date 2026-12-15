@@ -367,8 +367,9 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 			}
 		}
 		if g, ok := b.grants[grantKey(r)]; ok && now.Before(g.Until) {
+			left := g.Until.Sub(now)
 			b.mu.Unlock()
-			b.finish(r, Result{Status: "approved", By: "grant"})
+			b.finish(r, Result{Status: "approved", By: "grant", Grant: left}) // Grant: how long a proxy may stay open
 			r.mu.Lock()
 			out := r.result
 			r.mu.Unlock()
@@ -495,7 +496,7 @@ func (b *Broker) finish(r *Request, res Result) {
 				res.Secrets[ref] = v
 			}
 			if res.Status == "approved" && r.Proxy != nil { // the values stay here; the client gets placeholders
-				g, err := b.startProxy(r, res.Secrets)
+				g, err := b.startProxy(r, res.Secrets, res.Grant)
 				if err != nil {
 					res = Result{Status: "error", Error: fmt.Sprintf("starting the proxy: %v", err)}
 					break

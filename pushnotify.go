@@ -40,6 +40,7 @@ var notifyCats = []notifyCat{
 	{"ask", "Approval requests", "An agent asks for a secret or an ssh key.", []string{lvSound, lvSilent, lvOff}, lvSound, lvSound},
 	{"outcome", "Denied, expired, revoked", "A request ended without your approval, or something was revoked.", []string{lvSound, lvSilent, lvOff}, lvSilent, lvOff},
 	{"grant", "Same-again reuses", "A secret you approved for a while is used again.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvEvery, lvSilent},
+	{"proxy", "Proxied commands", "A command run with --proxy sends a request that gets the secret (at most one notice a minute).", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvEvery, lvSilent},
 	{"key", "Approved ssh keys", "Each use of a key you loaded with approval.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvEvery, lvSilent},
 	{"standing", "Standing rules", "opgate runs a script you approved for good, with its secrets.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvEvery, lvSilent},
 	{"daily", "Keys without approval", "The keys loaded at start (autoload): one notice per day.", []string{lvEvery, lvFirst, lvSilent, lvOff}, lvFirst, lvSilent},

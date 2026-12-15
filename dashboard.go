@@ -453,7 +453,7 @@ func (b *Broker) attentionNow(d *dashData, now time.Time) {
 	}
 }
 
-// activeNow lists live grants and opgate's loaded keys, each with its activity page (uses, Revoke).
+// activeNow lists live grants, open `run --proxy` sessions and opgate's loaded keys, each with its activity page (uses, Revoke).
 func (b *Broker) activeNow(now time.Time) []activeItem {
 	var out []activeItem
 	b.mu.Lock()
@@ -476,6 +476,14 @@ func (b *Broker) activeNow(now time.Time) []activeItem {
 		}
 		out = append(out, activeItem{Kind: "Secrets · same again", Title: a.Title, Link: "/u/" + a.Tag, Tag: a.Tag, Uses: uses,
 			Left: left(now, g.Until), Until: g.Until.UnixMilli()})
+	}
+	for _, s := range b.proxySessions() {
+		a := b.ensureActivity(proxyActivityKey(s.r.ID), s.seed)
+		if a.Revoked {
+			continue
+		}
+		out = append(out, activeItem{Kind: "Secrets · proxied command", Title: a.Title, Link: "/u/" + a.Tag, Tag: a.Tag,
+			Uses: fmt.Sprintf("%d requests got the value", a.Count), Left: left(now, s.until), Until: s.until.UnixMilli()})
 	}
 	if b.keys == nil {
 		return out

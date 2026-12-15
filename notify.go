@@ -115,6 +115,8 @@ func useTitle(a Activity) string {
 		return fmt.Sprintf("%s used (%d× today)", a.Title, a.Count)
 	case "grant":
 		return fmt.Sprintf("%s used again (%d×)", a.Title, a.Count)
+	case "proxy":
+		return fmt.Sprintf("%s added to a request (%d×)", a.Title, a.Count)
 	case "standing":
 		switch a.Outcome {
 		case standingFailed:

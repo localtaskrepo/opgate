@@ -29,10 +29,12 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   only headers, never the URL or body) and sends the request on to the host the command connected to; every such
   request is in the audit log (`proxied`). Other hosts get a plain tunnel and only ever see the placeholder; plain
   HTTP is refused. The CA is made per run, is name-constrained to the approved hosts and its key is only in
-  opgate's memory; the listener closes when cmd exits (at the latest after 4 h). The approval page and push show
-  the hosts, and a "same again" grant covers only the same hosts and headers. Always asks on the phone (1Password's
-  prompt would hand the value to the client). Doesn't work for tools that ignore those variables (Go-built CLIs
-  on macOS, which use the system keychain's trust) or pin certificates; HTTP/1.1 between cmd and opgate.
+  opgate's memory; the listener closes when cmd exits, when the owner revokes it (the overview lists it with its
+  requests; a notice at most once a minute) or after the duration picked on the page ("Once": 1 h). The approval
+  page and push show the hosts, and a "same again" grant covers only the same hosts and headers. Always asks on
+  the phone (1Password's prompt would hand the value to the client). Doesn't work for tools that ignore those
+  variables (Go-built CLIs on macOS, which use the system keychain's trust) or pin certificates; HTTP/1.1 between
+  cmd and opgate.
 - **ssh agent** at `~/.ssh/opgate-agent.sock`: opgate's keys first, then the 1Password agent's keys for the
   owner's own sessions (a process chain through a terminal app or sshd, `OPGATE_OWNER_ROOTS`); recognised agents and
   detached processes only get opgate's keys (an agent opgate doesn't recognise, started in a terminal, counts as the
@@ -78,7 +80,8 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   (case included), up to 100 characters, without `/`; values up to 64 KB of text. A request for a value that isn't
   stored is refused before anyone is asked.
 - **Activity and revoking.** Every use of a grant or key updates one notice. Revoke on the notice or page ends a
-  grant or unloads a key; the overview page lists open requests, live grants and loaded keys, and the history.
+  grant, unloads a key or closes a `run --proxy` listener; the overview page lists open requests, live grants,
+  proxied commands and loaded keys, and the history.
 - **Credential map** (optional, `opgate creds`): checks a registry of credentials (where stored, who uses them,
   expiry, last use; no values) and shows it on the overview (below).
 - **Project names** on the page and in notices: the repository's lotar `ui.name` and icon (`.tasks/config.yml`)

@@ -10,19 +10,20 @@ import (
 	"time"
 )
 
-// Activity is what happens after an approval: the uses of a 30-min grant, of an approved ssh key (per load) or of
-// an autoloaded key (per day). Each has a page (/u/<tag>) with every use and the full command, and can be revoked
+// Activity is what happens after an approval: the uses of a 30-min grant, of an approved ssh key (per load), of an
+// autoloaded key (per day) or of a `run --proxy` session (per run). Each has a page (/u/<tag>) with every use and the full command, and can be revoked
 // there or from its notification (the grant is cancelled, the key unloaded; "stop" also ends ssh sessions that used
 // the key and still run). Revoking only takes access away, so it needs no passkey.
 type Activity struct {
 	Tag      string
-	Kind     string // "grant", "key", "daily", "standing"
+	Kind     string // "grant", "key", "daily", "standing", "proxy"
 	Title    string // "Router key", "Cloudflare DNS token"
 	Ref      string
 	GrantKey string // kind grant
 	Rule     string // kind standing: the rule's name
 	Outcome  string // kind standing: standingRan, standingFailed or standingNotRun
 	KeyFP    string // kinds key, daily
+	ProxyID  string // kind proxy: the request whose `run --proxy` session it is
 	Until    time.Time
 	Count    int
 	Revoked  bool
@@ -197,6 +198,9 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 	b.mu.Unlock()
 	defer b.changes.publish()
 	stopped := 0
+	if c.Kind == "proxy" { // the proxied command's listener and connections close; it keeps only placeholders
+		b.stopProxyID(c.ProxyID, "revoked on the phone")
+	}
 	if run != nil { // a run in progress ends (killed if it got the values) before Revoke returns
 		b.stopRun(run)
 		stopped++
