@@ -146,3 +146,30 @@ func TestProcInfoNamesDeletedExecutable(t *testing.T) {
 		t.Errorf("deleted executable not named: %+v", p)
 	}
 }
+
+// A process an agent detached (double fork, nohup, setsid, tmux -d) is reparented to launchd: its chain holds no
+// agent, and no owner's root either, so it doesn't get the owner's 1Password keys (OPGA-4).
+func TestDetachedChainGetsNoOwnerKeys(t *testing.T) {
+	ag := newAgent("/nonexistent")
+	for _, chain := range [][]proc{
+		{{Exe: "/bin/sleep"}},
+		{{Exe: "/usr/bin/ssh"}, {Exe: "/bin/bash"}},
+		{{Exe: "/usr/bin/ssh"}, {Exe: "/bin/zsh"}, {Exe: "/opt/homebrew/bin/tmux"}},
+		{{Exe: "/usr/bin/ssh"}, {Exe: "/tmp/Terminal.app/sh"}},           // a root's name copied elsewhere
+		{{Exe: "/usr/bin/ssh"}, {Exe: "/tmp/usr/libexec/sshd-session"}},  // the same for sshd
+		{{Exe: "/usr/bin/ssh"}, {Exe: "/usr/libexec/sshd-session-fake"}}, // an executable root matches whole
+	} {
+		if !sessionAs(ag, chain).fromAgent() {
+			t.Errorf("detached chain %+v counts as the owner's", chain)
+		}
+	}
+	for _, chain := range [][]proc{
+		{{Exe: "/usr/bin/ssh-keygen"}, {Exe: "/usr/bin/git"}, {Exe: "/bin/zsh"}, {Exe: "/usr/bin/login"}, {Exe: "/Applications/iTerm.app/Contents/MacOS/iTerm2"}},
+		{{Exe: "/usr/bin/ssh"}, {Exe: "/bin/zsh"}, {Exe: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"}},
+		{{Exe: "/usr/bin/ssh"}, {Exe: "/bin/zsh"}, {Exe: "/usr/libexec/sshd-session"}},
+	} {
+		if sessionAs(ag, chain).fromAgent() {
+			t.Errorf("owner's chain %+v counts as an agent's", chain)
+		}
+	}
+}

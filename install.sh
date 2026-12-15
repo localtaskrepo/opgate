@@ -28,6 +28,7 @@ if [ -f "$conf" ]; then
       OPGATE_ALLOW_FROM) ldflags+=" -X 'main.allowFrom=$val'" ;;
       OPGATE_CONTROL_ITEM) ldflags+=" -X 'main.controlItem=$val'" ;;
       OPGATE_CREDS_REGISTRY) ldflags+=" -X 'main.credsReg=$val'" ;;
+      OPGATE_OWNER_ROOTS) ldflags+=" -X 'main.ownerRoots=$val'" ;;
       OPGATE_SIGNING_IDENTITY | OPGATE_CREDS_PUSH | OPGATE_CREDS_LIFECYCLE) ;;
       *) echo "$conf: unknown setting: $line" >&2; exit 1 ;;
     esac

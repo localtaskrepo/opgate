@@ -22,6 +22,10 @@ var (
 	allowFrom   = ""                      // comma-separated addresses besides localhost that may reach the page (the reverse proxy)
 	controlItem = "op://Agents/opgate"    // 1Password item with the approving passkeys and the autoload keys
 	credsReg    = ""                      // opgate creds: the credential registry (~/ allowed; none: opgate creds is off)
+	// the owner's roots, comma-separated: folders (ending in /) or executables, full paths; only a process chain
+	// through one of them gets the 1Password agent's ssh keys (agent.go fromAgent, identity.go ownerRoot)
+	ownerRoots = "/System/Applications/Utilities/Terminal.app/,/Applications/iTerm.app/,/Applications/Warp.app/," +
+		"/Applications/Ghostty.app/,/usr/libexec/sshd-session,/usr/sbin/sshd"
 )
 
 // Config holds opgate's non-secret settings (every field has a default; ~/.config/opgate/config.json can set only op_timeout and

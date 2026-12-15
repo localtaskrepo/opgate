@@ -34,7 +34,8 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   prompt would hand the value to the client). Doesn't work for tools that ignore those variables (Go-built CLIs
   on macOS, which use the system keychain's trust) or pin certificates; HTTP/1.1 between cmd and opgate.
 - **ssh agent** at `~/.ssh/opgate-agent.sock`: opgate's keys first, then the 1Password agent's keys for the
-  owner's own sessions; recognised agents only get opgate's keys (an agent opgate doesn't recognise counts as the
+  owner's own sessions (a process chain through a terminal app or sshd, `OPGATE_OWNER_ROOTS`); recognised agents and
+  detached processes only get opgate's keys (an agent opgate doesn't recognise, started in a terminal, counts as the
   owner's session, see [SECURITY.md](SECURITY.md)). Keys listed in the control item's `autoload` field load at
   start without approval (for example a key for git signing, `ssh-sign` is the `gpg.ssh.program` for it).
 - **Host limits.** `ssh-add --host <name>` resolves the host like ssh (`ssh -G`: alias, `HostKeyAlias`, port) and
@@ -123,6 +124,7 @@ them before it builds. A missing key keeps its default; an unknown key stops the
 | `OPGATE_RP_ID` | `localhost` | passkey relying party ID: the page's host name. Enrolled passkeys only work for the ID they were made for |
 | `OPGATE_ALLOW_FROM` | none | addresses besides localhost that may reach the page (the reverse proxy), comma-separated |
 | `OPGATE_CONTROL_ITEM` | `op://Agents/opgate` | the control item; its vault is the one agents are told to use |
+| `OPGATE_OWNER_ROOTS` | Terminal, iTerm, Warp, Ghostty (their apps in `/System/Applications/Utilities` and `/Applications`), `/usr/libexec/sshd-session`, `/usr/sbin/sshd` | full paths, comma-separated: an app folder ending in `/` (`/Applications/iTerm.app/`) or an executable. Only an ssh client whose process chain passes one of them gets the 1Password agent's keys. Replaces the default list |
 | `OPGATE_SIGNING_IDENTITY` | `opgate local signing` | the code-signing identity (`make-signing-cert.sh` reads it too) |
 | `OPGATE_CREDS_REGISTRY` | none | the credential registry `opgate creds` checks (`~/` allowed). None: `opgate creds` is off (or `--file REGISTRY`) and no daily check is installed |
 | `OPGATE_CREDS_PUSH` | none | `opgate creds --push` target of the daily credential check (none: no push) |

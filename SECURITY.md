@@ -106,8 +106,17 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   the unlocked details need a passkey. Behind a reverse proxy every visitor has the proxy's address. Keep the page
   on localhost, the home network or a VPN, or put authentication in the proxy.
 - **Agents are recognised by name** from the process chain: Claude Code, Codex and Kilo (`identity.go`). Any
-  other agent counts as the owner's own session and is offered the 1Password agent's ssh keys (1Password's own
-  prompt still applies). Its requests through `opgate read`/`run` and the `op` wrapper are gated as for any caller.
+  other agent counts as the owner's own session when it runs under one of the owner's roots, and is offered the
+  1Password agent's ssh keys (1Password's own prompt still applies). Its requests through `opgate read`/`run` and the
+  `op` wrapper are gated as for any caller.
+- **The 1Password agent's ssh keys need an owner's root** in the process chain (`OPGATE_OWNER_ROOTS`: by default
+  Terminal, iTerm, Warp, Ghostty and sshd). A process an agent detaches (double fork, `nohup`, `setsid`,
+  `tmux new-session -d`) is reparented to launchd and gets only opgate's keys; so do the owner's own tmux sessions
+  and GUI apps that aren't roots, and a chain deeper than eight processes. An agent that drives a root app
+  (`osascript` telling Terminal to run a command, `open -a Terminal`) or logs in over ssh gets a chain the
+  process check can't tell from the owner's; 1Password's prompt is then the only gate. Roots match full paths
+  from the start, so a copy elsewhere (`/tmp/Terminal.app/…`) is no root; a root in `/Applications` is only as safe
+  as that folder, which an admin user can write to.
 - The approval duration the owner picks on the page isn't part of the signed passkey assertion; a proxy on the path
   could lengthen it, up to the caps (1 h for secrets, 4 h for ssh keys).
 

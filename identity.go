@@ -33,6 +33,19 @@ func procLabel(p proc) string {
 	return agentLabel(p.Exe)
 }
 
+// ownerRoot: exe is one of the owner's roots (ownerRoots), the apps the owner's own sessions start in. An entry
+// ending in / is a folder the executable is in, any other the executable itself: anchored at the start, so a copy
+// under another folder (/tmp/Terminal.app/sh) is no root.
+func ownerRoot(exe string) bool {
+	for _, r := range strings.Split(ownerRoots, ",") {
+		r = strings.TrimSpace(r)
+		if r != "" && (exe == r || strings.HasSuffix(r, "/") && strings.HasPrefix(exe, r)) {
+			return true
+		}
+	}
+	return false
+}
+
 func inVSCode(exe string) bool {
 	return strings.Contains(exe, "Visual Studio Code.app") || strings.Contains(exe, "/.vscode/")
 }
