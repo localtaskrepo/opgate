@@ -271,23 +271,40 @@ func TestProxyCAOnlySignsApprovedHosts(t *testing.T) {
 }
 
 func TestProxySpecAndGrants(t *testing.T) {
-	for _, bad := range []ProxySpec{{}, {Hosts: []string{"api.example.com:443"}}, {Hosts: []string{"*"}},
+	for _, bad := range []ProxySpec{{}, {Hosts: []string{"api.example.com:0"}}, {Hosts: []string{"api.example.com:x"}},
+		{Hosts: []string{"*"}}, {Hosts: []string{"*.com"}}, {Hosts: []string{"*.co.uk"}},
+		{Hosts: []string{"*.s3.amazonaws.com"}}, {Hosts: []string{"*.github.io:443"}},
 		{Hosts: []string{"localhost"}}, {Hosts: []string{"api.example.com"}, Headers: []string{"Host"}},
 		{Hosts: []string{"api.example.com"}, Headers: []string{"bad header"}}} {
 		if err := bad.check(); err == nil {
 			t.Errorf("%+v accepted", bad)
 		}
 	}
-	p := ProxySpec{Hosts: []string{"API.Example.com", "api.example.com"}}
-	if err := p.check(); err != nil || p.key() != "api.example.com;Authorization" {
+	p := ProxySpec{Hosts: []string{"API.Example.com", "api.example.com:443"}}
+	if err := p.check(); err != nil || p.key() != "api.example.com:443;Authorization" {
 		t.Fatalf("normalised %+v, %v", p, err)
 	}
-	if !p.matches("api.example.com.") || p.matches("xapi.example.com") {
+	if !p.matches("api.example.com.", "443") || p.matches("xapi.example.com", "443") {
 		t.Fatal("host matching")
 	}
+	if p.matches("api.example.com", "8443") {
+		t.Fatal("a port the spec doesn't name matched")
+	}
+	q := ProxySpec{Hosts: []string{"api.example.com:8443"}}
+	if q.check() != nil || !q.matches("api.example.com", "8443") || q.matches("api.example.com", "443") {
+		t.Fatal("port matching")
+	}
 	w := ProxySpec{Hosts: []string{"*.example.com"}}
-	if w.check() != nil || !w.matches("a.b.example.com") || w.matches("example.com") {
+	if w.check() != nil || !w.matches("a.b.example.com", "443") || w.matches("example.com", "443") {
 		t.Fatal("wildcard matching")
+	}
+	// amazonaws.com itself isn't a public suffix, but s3.amazonaws.com is: its buckets are anyone's
+	a := ProxySpec{Hosts: []string{"*.amazonaws.com"}}
+	if a.check() != nil || a.matches("bucket.s3.amazonaws.com", "443") {
+		t.Fatal("a wildcard reached a host under a public suffix below it")
+	}
+	if old := (ProxySpec{Hosts: []string{"api.example.com"}}); !old.matches("api.example.com", "443") {
+		t.Fatal("a stored spec without ports stopped matching 443")
 	}
 	plain := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}}}
 	proxied := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}, Proxy: &p}}
@@ -352,5 +369,12 @@ func TestProxyEndsAfterPickedDuration(t *testing.T) {
 	s := e.b.proxySessions()
 	if len(s) != 1 || time.Until(s[0].until) > 15*time.Minute {
 		t.Fatalf("sessions %v: want one that ends within 15 min", s)
+	}
+}
+
+func TestBreakableTitleKeepsPortDigitsTogether(t *testing.T) {
+	got := string(breakable("Key <b> → api.example.com:443, sandbox.example.com:8443"))
+	if want := "Key &lt;b&gt; → api.example.com<wbr>:443, sandbox.example.com<wbr>:8443"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

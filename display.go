@@ -1,6 +1,7 @@
 package main
 
 import (
+	"html/template"
 	"os"
 	"regexp"
 	"slices"
@@ -111,6 +112,14 @@ func firstRef(r *Request) string {
 		return ""
 	}
 	return r.Refs[0]
+}
+
+var portSuffix = regexp.MustCompile(`:[0-9]+\b`)
+
+// breakable is a title for a headline: it may wrap before a host's port, never inside it (sandbox.example.com
+// <wbr>:8443), so narrow screens don't split the port's digits.
+func breakable(s string) template.HTML {
+	return template.HTML(portSuffix.ReplaceAllString(template.HTMLEscapeString(s), "<wbr>$0"))
 }
 
 // pageTitle is the short headline of the page: "Router key for 1 h", "Cloudflare DNS token" (fields, script and

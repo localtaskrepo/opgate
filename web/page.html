@@ -46,7 +46,7 @@
       <div class="top">{{template "brand"}}<span class="timer" id="timer" data-expires="{{.ExpiresAt}}"><span class="dot"></span>expires in <span id="left">--:--</span></span></div>
       <div class="ask">
         <div class="kind">{{.KindLabel}}</div>
-        <h1>{{.Title}}</h1>
+        <h1>{{breakable .Title}}</h1>
         <ul class="refs">{{if eq (len .Refs) 1}}{{range .Refs}}{{if .Vault}}<li><span class="item">Vault</span> <span class="field">{{.Vault}}</span></li>{{end}}{{if .Field}}<li><span class="item">{{if eq $.Kind "ssh"}}Key{{else}}Fields{{end}}</span> <span class="field">{{.Field}}</span></li>{{end}}{{end}}
           {{else}}{{range .Refs}}<li><span class="item">{{.Item}}</span>{{if .Field}} <span class="field">{{.Field}}</span>{{end}}</li>{{end}}{{end}}</ul>
         {{if .Host}}<p class="limit">{{template "i-key"}}<span>Only for host <b>{{.Host}}</b></span></p>{{end}}

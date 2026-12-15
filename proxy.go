@@ -22,9 +22,12 @@ import (
 	"net/http/httputil"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // `opgate run --proxy`: the approved values stay in the service. The command gets a placeholder in each variable
@@ -40,7 +43,7 @@ var maxProxyTTL = slices.Max(grantChoices)
 
 // ProxySpec is where a proxied request's values may go.
 type ProxySpec struct {
-	Hosts   []string `json:"hosts"`   // host names, "*.example.com" for its subdomains
+	Hosts   []string `json:"hosts"`   // host:port ("*.example.com:443" for its subdomains); check adds :443
 	Headers []string `json:"headers"` // request headers the placeholder is replaced in (default Authorization)
 }
 
@@ -68,10 +71,23 @@ func (p *ProxySpec) check() error {
 	}
 	for i, h := range p.Hosts {
 		h = strings.ToLower(strings.TrimSpace(h))
-		if !hostPattern.MatchString(h) {
-			return fmt.Errorf("bad --host %q (want a host name like api.example.com or *.example.com, no port)", p.Hosts[i])
+		port := "443"
+		if hh, pp, err := net.SplitHostPort(h); err == nil {
+			if n, err := strconv.Atoi(pp); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != pp {
+				return fmt.Errorf("bad --host %q (bad port)", p.Hosts[i])
+			}
+			h, port = hh, pp
 		}
-		p.Hosts[i] = h
+		if !hostPattern.MatchString(h) {
+			return fmt.Errorf("bad --host %q (want a host name like api.example.com or *.example.com, :port if not 443)", p.Hosts[i])
+		}
+		// a wildcard over a public suffix (*.co.uk, *.s3.amazonaws.com) would cover sites anyone can register
+		if d, ok := strings.CutPrefix(h, "*."); ok {
+			if _, err := publicsuffix.EffectiveTLDPlusOne(d); err != nil {
+				return fmt.Errorf("bad --host %q (%s is a public suffix: name the hosts)", p.Hosts[i], d)
+			}
+		}
+		p.Hosts[i] = net.JoinHostPort(h, port)
 	}
 	if len(p.Headers) == 0 {
 		p.Headers = []string{"Authorization"}
@@ -95,12 +111,21 @@ func (p *ProxySpec) check() error {
 	return nil
 }
 
-// matches: the host (no port) is one of the spec's.
-func (p *ProxySpec) matches(host string) bool {
+// matches: host and port are one of the spec's. A wildcard covers only hosts of the same registrable domain, so
+// *.amazonaws.com doesn't reach bucket.s3.amazonaws.com (s3.amazonaws.com is a public suffix).
+func (p *ProxySpec) matches(host, port string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	for _, h := range p.Hosts {
+	for _, hp := range p.Hosts {
+		h, hport := specHost(hp)
+		if port != hport {
+			continue
+		}
 		if d, ok := strings.CutPrefix(h, "*."); ok {
-			if strings.HasSuffix(host, "."+d) {
+			if !strings.HasSuffix(host, "."+d) {
+				continue
+			}
+			reg, err := publicsuffix.EffectiveTLDPlusOne(host)
+			if err == nil && (reg == d || strings.HasSuffix(d, "."+reg)) {
 				return true
 			}
 		} else if host == h {
@@ -108,6 +133,14 @@ func (p *ProxySpec) matches(host string) bool {
 		}
 	}
 	return false
+}
+
+// specHost splits a spec entry into host and port (443 for one written before ports were part of the spec).
+func specHost(hp string) (host, port string) {
+	if h, p, err := net.SplitHostPort(hp); err == nil {
+		return h, p
+	}
+	return hp, "443"
 }
 
 func (p *ProxySpec) key() string {
@@ -283,7 +316,8 @@ func (h *proxyHub) dialer() func(ctx context.Context, network, addr string) (net
 // proxyCA makes the run's CA: valid for the approved hosts only (name constraints; no IP addresses), for a day.
 func proxyCA(key *ecdsa.PrivateKey, hosts []string, now time.Time) (*x509.Certificate, string, error) {
 	var permitted []string
-	for _, h := range hosts {
+	for _, hp := range hosts {
+		h, _ := specHost(hp)
 		if d, ok := strings.CutPrefix(h, "*."); ok {
 			permitted = append(permitted, "."+d)
 		} else {
@@ -391,7 +425,7 @@ func (s *proxySession) handle(c net.Conn) {
 		return
 	}
 	_ = c.SetReadDeadline(time.Time{})
-	if !s.spec.matches(host) {
+	if !s.spec.matches(host, port) {
 		up, err := s.b.proxy.dialer()(context.Background(), "tcp", req.Host)
 		if err != nil {
 			reply(http.StatusBadGateway, "")

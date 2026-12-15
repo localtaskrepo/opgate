@@ -118,6 +118,13 @@ func TestDumpOverview(t *testing.T) {
 	e.approve(a, r, "15m", 0x05)
 	e.ask(RequestIn{Kind: KindSSH, Refs: []string{"op://Agents/opgate server key/private key"}, Reason: "Read the dnsmasq config on the router"})
 	e.b.revokedRefs["op://Agents/opgate build key/private key"] = true
+	e.store.set("op://Agents/Example key/credential", "fixture") // a running proxied command (OPGA-9: hosts with ports)
+	px := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/Example key/credential"}, Reason: "Check the example API before release",
+		Proxy: &ProxySpec{Hosts: []string{"api.example.com", "sandbox.example.com:8443"}}})
+	e.approve(a, px, "15m", 0x05)
+	if res := e.b.Wait(context.Background(), px); res.Proxy != nil {
+		t.Cleanup(func() { e.b.stopProxy(res.Proxy.token, "dump done") })
+	}
 	css, _ := web.ReadFile("web/app.css")
 	inline := func(p string) []byte {
 		return bytes.Replace([]byte(p), []byte(`<link rel="stylesheet" href="/app.css">`), []byte("<style>"+string(css)+"</style>"), 1)
@@ -133,6 +140,12 @@ func TestDumpOverview(t *testing.T) {
 	_, _, cookies := e.unlock(a, 0x05)
 	_, open := e.getPage("/", cookies...)
 	os.WriteFile(out+"-overview-unlocked.html", inline(open), 0o644)
+	for _, it := range e.b.activeNow(e.b.now()) {
+		if it.Kind == "Secrets · proxied command" {
+			_, act := e.getPage(it.Link, cookies...)
+			os.WriteFile(out+"-proxy-activity.html", inline(act), 0o644)
+		}
+	}
 }
 
 // TestDumpSettings writes the notification settings page (unlocked, one device) with the stylesheet and script

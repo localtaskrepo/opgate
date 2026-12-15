@@ -151,9 +151,11 @@ func pageOrigins(cfg Config) []string {
 }
 
 func (b *Broker) handler() http.Handler {
-	page := template.Must(template.ParseFS(web, "web/page.html"))
-	actPage := template.Must(template.ParseFS(web, "web/activity.html"))
-	dashPage := template.Must(template.New("dashboard.html").Funcs(template.FuncMap{"statusLabel": statusLabel, "typeLabel": typeLabel, "firstLine": firstLine}).ParseFS(web, "web/dashboard.html"))
+	titles := template.FuncMap{"breakable": breakable}
+	page := template.Must(template.New("page.html").Funcs(titles).ParseFS(web, "web/page.html"))
+	actPage := template.Must(template.New("activity.html").Funcs(titles).ParseFS(web, "web/activity.html"))
+	dashPage := template.Must(template.New("dashboard.html").Funcs(template.FuncMap{"statusLabel": statusLabel, "typeLabel": typeLabel, "firstLine": firstLine,
+		"breakable": breakable}).ParseFS(web, "web/dashboard.html"))
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(web, "web")
 	mux.Handle("GET /app.js", http.FileServerFS(static))

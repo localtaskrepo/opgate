@@ -73,7 +73,7 @@ func main() {
 	var envs, hosts, headers envFlags
 	fs.Var(&envs, "env", "run: VAR=op://... or VAR=local://... (repeatable)")
 	fs.Var(&hosts, "host", "ssh-add: the only host the key may sign for (ssh config name; its keys from known_hosts); "+
-		"run --proxy: a host the values may go to (repeatable; *.example.com for subdomains)")
+		"run --proxy: a host the values may go to (repeatable; *.example.com for subdomains; port 443 unless written, host:8443)")
 	fs.Var(&headers, "header", "run --proxy: a request header the value goes in (repeatable; default Authorization)")
 	_ = fs.Parse(args) // ExitOnError: a bad flag exits inside Parse
 	cwd, _ := os.Getwd()

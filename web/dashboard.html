@@ -75,7 +75,7 @@
   {{if .Active}}<ol class="hist active">{{range .Active}}<li>
     <a href="{{.Link}}">
       <div class="row1"><span class="t">{{.Kind}}</span><span class="pill">{{.Uses}}</span></div>
-      <div class="what">{{.Title}}</div>
+      <div class="what">{{breakable .Title}}</div>
       <div class="why left"{{if .Until}} data-until="{{.Until}}"{{end}}>{{.Left}}</div>
     </a>
     <div class="acts">

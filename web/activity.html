@@ -27,7 +27,7 @@
     <div class="main">
       <div class="top"><a class="brand" href="/"><span class="mark"><img src="/favicon.svg" alt=""></span>opgate <span class="hlink">· overview</span></a>
         <span class="timer">{{if .A.Revoked}}revoked{{else if .Until}}until {{.Until}}{{else}}today{{end}}</span></div>
-      <div class="ask"><div class="kind">{{.KindLabel}}</div><h1>{{.A.Title}}</h1></div>
+      <div class="ask"><div class="kind">{{.KindLabel}}</div><h1>{{breakable .A.Title}}</h1></div>
       <p class="note">{{.Done}} <b>{{.A.Count}}×</b>{{if or (eq .A.Kind "daily") (eq .A.Kind "standing")}} today{{end}}. Newest first{{if gt .A.Count (len .A.Uses)}} (last {{len .A.Uses}}){{end}}.</p>
       {{if and .A.Revoked .RevokeNote}}<p class="note"><b>Revoked.</b> {{.RevokeNote}}</p>{{end}}
       <ol class="uses">
