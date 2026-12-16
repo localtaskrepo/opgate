@@ -103,6 +103,9 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   not a leak); `op://` requests are not affected. Losing both the file and the keychain item loses the values.
   Values stored before a damage are only as safe as the place the owner keeps backups of the file.
 - The credential registry (`opgate creds`) is a report only; it never feeds approvals.
+- A request waits for the owner up to `max_wait` (2 h by default, at most 24 h; `config.json`, which agents can
+  write, so they can lengthen it, never approve it). The waiting process holds the request: when it exits, the
+  request ends. Approving late releases what the request asked for then: approve only what you still expect.
 - A host limit (`ssh-add --host`) holds only on connections ssh binds to a host (`session-bind@openssh.com`): a
   client that doesn't send the binding still gets signatures (logged as unbound), and the host's keys are only as
   right as known_hosts, which agents can edit. It stops a key approved for one host from being used for another by

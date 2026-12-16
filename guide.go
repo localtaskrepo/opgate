@@ -57,8 +57,11 @@ values there, on opgate's page: if one is missing, the request is refused; tell 
 Rules:
 - The reason is what the owner reads on a small screen: one sentence, concrete (the action and the target), e.g.
   "Create the DNS record www.example.com -> Cloudflare Pages". No secrets in the reason.
-- The call waits until the owner decides (up to 10 min). If it fails with "denied", "expired" or "error", tell the
-  user and stop; do not ask again in a loop, with other item names, or try another way to get the secret.
+- The call waits until the owner decides, up to 2 h (it prints until when); --wait 20m (or OPGATE_WAIT) waits less.
+  The owner may be away for a while: if your tool call is killed sooner (a shell time limit), run the command that
+  uses the secret in the background, as your app allows, and go on when it ends; a killed call ends the request.
+- If it fails with "denied", "expired" or "error", tell the user and stop; do not ask again in a loop, with other
+  item names, or try another way to get the secret.
 - Ask for exactly the fields you need, in one call (several refs are fine), right before you use them. Never print,
   log or store the values (no files, no .env, no exports beyond the one command).
 - Not needing opgate: git commits (signed automatically), git push and ssh with the keys the owner

@@ -139,7 +139,8 @@ if (timer) {
   const until = Number(timer.dataset.expires);
   const tick = () => {
     const s = Math.max(0, Math.round((until - Date.now()) / 1000));
-    $('left').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const mm = `${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+    $('left').textContent = s >= 3600 ? `${Math.floor(s / 3600)}:${mm}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     timer.classList.toggle('low', s < 60);
     if (s === 0 && !expired && $('req') && !document.body.classList.contains('decided')) { expired = true; result('no', 'Expired', 'Nobody decided in time.'); }
   };

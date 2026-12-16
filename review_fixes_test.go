@@ -137,6 +137,19 @@ func TestBrokenConfigKeepsDefaults(t *testing.T) {
 	}
 }
 
+// max_wait in config.json is used within 1 min to 24 h; outside it the default stays.
+func TestConfigMaxWait(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, ".config/opgate"), 0o700)
+	for v, want := range map[string]time.Duration{"8h": 8 * time.Hour, "10s": 2 * time.Hour, "48h": 2 * time.Hour} {
+		os.WriteFile(filepath.Join(home, ".config/opgate/config.json"), []byte(`{"max_wait": "`+v+`"}`), 0o600)
+		if c, err := loadConfig(); err != nil || c.MaxWait.Duration != want {
+			t.Errorf("max_wait %s: %v, %v; want %v", v, c.MaxWait, err, want)
+		}
+	}
+}
+
 // The passkey list is read once a minute at most, and again right after a failed check.
 func TestPasskeyCache(t *testing.T) {
 	e := newEnv(t)

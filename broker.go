@@ -33,6 +33,7 @@ type RequestIn struct {
 	Kind   string        `json:"kind"`
 	Refs   []string      `json:"refs"`
 	TTL    time.Duration `json:"ttl,omitempty"`
+	Wait   time.Duration `json:"wait,omitempty"` // how long the request waits for a decision (0: max_wait; capped by it)
 	Reason string        `json:"reason"`
 	Cwd    string        `json:"cwd,omitempty"`
 	Name   string        `json:"name,omitempty"`  // enroll: passkey name
@@ -346,7 +347,7 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 		}
 	}
 	now := b.now()
-	r := &Request{RequestIn: in, ID: randomID(12), Caller: argsOf(ps), Created: now, Expires: now.Add(b.cfg.PendingTTL.Duration),
+	r := &Request{RequestIn: in, ID: randomID(12), Caller: argsOf(ps), Created: now, Expires: now.Add(b.waitFor(in.Wait)),
 		done: make(chan struct{}), procs: ps, host: host}
 	r.Asker, r.ident = identify(ps)
 	r.Challenge = challengeFor(r)
@@ -541,6 +542,14 @@ func (b *Broker) finish(r *Request, res Result) {
 	close(r.done)
 }
 
+// waitFor is how long a request asking to wait w waits for a decision: max_wait unless w is shorter.
+func (b *Broker) waitFor(w time.Duration) time.Duration {
+	if w <= 0 || w > b.cfg.MaxWait.Duration {
+		return b.cfg.MaxWait.Duration
+	}
+	return w
+}
+
 // Wait blocks until the request is decided or the client gives up.
 func (b *Broker) Wait(ctx context.Context, r *Request) Result {
 	select {
@@ -646,7 +655,7 @@ func (b *Broker) requestRestore(ref string) (*Request, error) {
 	b.mu.Unlock()
 	now := b.now()
 	r := &Request{RequestIn: RequestIn{Kind: KindRestore, Refs: []string{ref}, Reason: "Load " + friendlyItem(ref) + " again after revoking it"},
-		ID: randomID(12), Created: now, Expires: now.Add(b.cfg.PendingTTL.Duration), done: make(chan struct{})}
+		ID: randomID(12), Created: now, Expires: now.Add(b.waitFor(0)), done: make(chan struct{})}
 	r.Challenge = challengeFor(r)
 	b.mu.Lock()
 	b.pending[r.ID] = r

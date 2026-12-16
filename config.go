@@ -28,8 +28,8 @@ var (
 		"/Applications/Ghostty.app/,/usr/libexec/sshd-session,/usr/sbin/sshd"
 )
 
-// Config holds opgate's non-secret settings (every field has a default; ~/.config/opgate/config.json can set only op_timeout and
-// away_idle, see loadConfig).
+// Config holds opgate's non-secret settings (every field has a default; ~/.config/opgate/config.json can set only op_timeout,
+// away_idle and max_wait, see loadConfig).
 // What may be released without an approval and which passkeys may approve is NOT configured here (a file agents
 // can edit) but in the 1Password item ControlItem, which only the owner can change.
 type Config struct {
@@ -42,8 +42,8 @@ type Config struct {
 	RPID          string   `json:"rp_id"`          // WebAuthn relying party ID
 	ControlItem   string   `json:"control_item"`
 	AuditLog      string   `json:"audit_log"`
-	VaultFile     string   `json:"vault_file"`  // the local vault (local:// references), sealed; its key is in the secret box
-	PendingTTL    Duration `json:"pending_ttl"` // how long a request waits for a decision
+	VaultFile     string   `json:"vault_file"` // the local vault (local:// references), sealed; its key is in the secret box
+	MaxWait       Duration `json:"max_wait"`   // how long a request may wait for a decision (also the default)
 	MaxSSHTTL     Duration `json:"max_ssh_ttl"`
 	MaxPerHour    int      `json:"max_per_hour"`
 	RealOp        string   `json:"real_op"`    // the 1Password CLI (Homebrew cask 1password-cli), never the wrapper
@@ -91,7 +91,7 @@ func defaultConfig() Config {
 		ControlItem:   controlItem,
 		AuditLog:      defaultAuditLog(),
 		VaultFile:     home(".config/opgate/vault.sealed"),
-		PendingTTL:    Duration{10 * time.Minute},
+		MaxWait:       Duration{2 * time.Hour},
 		MaxSSHTTL:     Duration{4 * time.Hour},
 		MaxPerHour:    30,
 		RealOp:        defaultRealOp,
@@ -109,6 +109,7 @@ func loadConfig() (Config, error) {
 		var f struct {
 			OpTimeout *Duration `json:"op_timeout"`
 			AwayIdle  *Duration `json:"away_idle"`
+			MaxWait   *Duration `json:"max_wait"`
 		}
 		if err = json.Unmarshal(b, &f); err != nil {
 			log.Printf("~/.config/opgate/config.json ignored: %v", err) // a typo must not take opgate down
@@ -119,6 +120,9 @@ func loadConfig() (Config, error) {
 			}
 			if f.AwayIdle != nil && f.AwayIdle.Duration >= 30*time.Second && f.AwayIdle.Duration <= time.Hour {
 				c.AwayIdle = *f.AwayIdle
+			}
+			if f.MaxWait != nil && f.MaxWait.Duration >= time.Minute && f.MaxWait.Duration <= 24*time.Hour {
+				c.MaxWait = *f.MaxWait
 			}
 		}
 	} else if errors.Is(err, os.ErrNotExist) {

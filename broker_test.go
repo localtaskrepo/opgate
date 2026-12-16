@@ -335,10 +335,32 @@ func TestDenyAndExpire(t *testing.T) {
 	if res := e.b.Wait(context.Background(), r); res.Status != "denied" || res.Secrets != nil {
 		t.Fatalf("deny: %+v", res)
 	}
-	e.b.cfg.PendingTTL = Duration{50 * time.Millisecond}
+	e.b.cfg.MaxWait = Duration{50 * time.Millisecond}
 	r = e.ask(cfReq)
 	if res := e.b.Wait(context.Background(), r); res.Status != "expired" {
 		t.Fatalf("expire: %+v", res)
+	}
+}
+
+func TestRequestWait(t *testing.T) {
+	e := newEnv(t)
+	if got := defaultConfig().MaxWait.Duration; got != 2*time.Hour {
+		t.Fatalf("default max_wait %v, want 2h", got)
+	}
+	e.b.cfg.MaxWait = Duration{2 * time.Hour}
+	for _, c := range []struct{ wait, want time.Duration }{
+		{0, 2 * time.Hour},                   // no --wait: max_wait
+		{30 * time.Minute, 30 * time.Minute}, // shorter: as asked
+		{5 * time.Hour, 2 * time.Hour},       // longer: capped
+		{30 * time.Second, 30 * time.Second}, // under a minute: as asked
+	} {
+		in := cfReq
+		in.Wait = c.wait
+		r := e.ask(in)
+		if got := r.Expires.Sub(r.Created); got != c.want {
+			t.Errorf("--wait %v: waits %v, want %v", c.wait, got, c.want)
+		}
+		e.post("/r/"+r.ID+"/deny", nil)
 	}
 }
 

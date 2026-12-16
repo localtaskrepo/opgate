@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const version = "0.28.0"
@@ -44,7 +45,19 @@ const usage = `opgate: phone-approved 1Password access for agents
 
 The reason defaults to $OPGATE_REASON; without one, read, run and ssh-add are refused. Say what you are about to do
 and why; it is what the owner sees.
+
+read, run and ssh-add wait for the owner's decision up to --wait (default $OPGATE_WAIT, else max_wait: 2h unless
+config.json sets it; a longer --wait is cut to max_wait).
 `
+
+// clientWait is how long this command's requests ask to wait for a decision (--wait or $OPGATE_WAIT; 0: max_wait).
+var clientWait time.Duration
+
+// envWait reads $OPGATE_WAIT ("30m", "2h"); unset or not a duration: 0, the service's max_wait.
+func envWait() time.Duration {
+	d, _ := time.ParseDuration(os.Getenv("OPGATE_WAIT"))
+	return d
+}
 
 type envFlags []string
 
@@ -54,6 +67,7 @@ func (e *envFlags) Set(v string) error { *e = append(*e, v); return nil }
 func main() {
 	if filepath.Base(os.Args[0]) == "op" { // ~/.local/opgate/bin/op -> opgate: the transparent op wrapper
 		cfg, _ := loadConfig()
+		clientWait = envWait()
 		os.Exit(opShim(cfg, os.Args[1:]))
 	}
 	if len(os.Args) < 2 {
@@ -67,6 +81,7 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	reason := fs.String("reason", os.Getenv("OPGATE_REASON"), "what for and why")
 	ttl := fs.Duration("ttl", 0, "ssh-add: how long the key should stay loaded (default 15m; the owner can change it)")
+	wait := fs.Duration("wait", envWait(), "read, run, ssh-add: how long to wait for the owner's decision (default $OPGATE_WAIT, else max_wait, 2h)")
 	name := fs.String("name", "phone", "enroll: passkey name")
 	fresh := fs.Bool("fresh", false, "keychain-check: from a new process, without waiting for a prompt")
 	proxied := fs.Bool("proxy", false, "run: keep the values in opgate and add them to requests to --host (proxy.go)")
@@ -76,6 +91,7 @@ func main() {
 		"run --proxy: a host the values may go to (repeatable; *.example.com for subdomains; port 443 unless written, host:8443)")
 	fs.Var(&headers, "header", "run --proxy: a request header the value goes in (repeatable; default Authorization)")
 	_ = fs.Parse(args) // ExitOnError: a bad flag exits inside Parse
+	clientWait = *wait
 	cwd, _ := os.Getwd()
 
 	var err error
@@ -185,6 +201,9 @@ func request(in RequestIn, note string) (*Result, error) {
 
 // requestOn is request on an open connection (run --proxy keeps it open while the command runs).
 func requestOn(c net.Conn, in RequestIn, note string) (*Result, error) {
+	if in.Wait == 0 {
+		in.Wait = clientWait
+	}
 	b, _ := json.Marshal(in)
 	if _, err := c.Write(append(b, '\n')); err != nil {
 		return nil, err
@@ -201,7 +220,7 @@ func requestOn(c net.Conn, in RequestIn, note string) (*Result, error) {
 			if note != "" {
 				fmt.Fprintf(os.Stderr, "opgate: %s\n", note)
 			}
-			fmt.Fprintf(os.Stderr, "opgate: waiting for the owner's approval on the phone: %s (%s)\n", m.Summary, m.URL)
+			fmt.Fprintf(os.Stderr, "opgate: waiting for the owner's approval on the phone until %s: %s (%s)\n", m.Until, m.Summary, m.URL)
 			if m.Warning != "" {
 				fmt.Fprintf(os.Stderr, "opgate: warning: %s; still waiting (the owner can open it from the history page)\n", m.Warning)
 			}

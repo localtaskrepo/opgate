@@ -11,7 +11,8 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   `opgate run --reason "…" --env VAR=op://… -- cmd args` (values in cmd's environment) or
   `opgate ssh-add --reason "…" [--ttl 1h] [--host router] op://…/private key` (the key in opgate's ssh agent for
   1 min to 4 h, default 15 min; with `--host`, only for that host, see Host limits below). A request without a reason (`--reason` or `$OPGATE_REASON`), or for a vault or item that doesn't exist, is refused
-  before anyone is asked. The call blocks until the owner decides, at most 10 minutes. `opgate guide` prints the
+  before anyone is asked. The call blocks until the owner decides, at most `--wait` (default `$OPGATE_WAIT`, else `max_wait`: 2 hours),
+  and ends the request when the caller exits. `opgate guide` prints the
   instructions for agents.
 - **Approving.** The owner gets a push with what, why and who asked (the asking process chain, read from the
   kernel), opens the approval page and approves with a passkey, once or as "same again" for 15 minutes to an hour
@@ -141,7 +142,8 @@ Why compiled in and not read at run time: agents run as the same user and can ed
 the signed binary change only with a rebuild, and a rebuild is a new app to the keychain, so it gets the token only
 after the owner approves its handover on the phone or allows it at the Mac. `~/.config/opgate/config.json` (read at
 run time) only tunes timing: `op_timeout` (mode auto: how long 1Password's prompt gets before the phone is asked, 5 s
-to 5 min) and `away_idle` (no input for this long counts as away, 30 s to 1 h), as Go durations (`"30s"`).
+to 5 min) `away_idle` (no input for this long counts as away, 30 s to 1 h) and `max_wait` (how long a request waits for the
+owner's decision, the default and the most a `--wait` gets, 1 min to 24 h, default 2 h), as Go durations (`"30s"`).
 
 ## Approval page behind HTTPS
 

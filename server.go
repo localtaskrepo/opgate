@@ -34,6 +34,7 @@ type clientMsg struct {
 	URL     string  `json:"url,omitempty"`
 	Summary string  `json:"summary,omitempty"`
 	Warning string  `json:"warning,omitempty"`
+	Until   string  `json:"until,omitempty"` // pending: when the request expires (15:04, local time)
 	Result  *Result `json:"result,omitempty"`
 	Status  any     `json:"status,omitempty"`
 }
@@ -119,7 +120,8 @@ func (b *Broker) handleClient(c net.Conn) {
 		send(clientMsg{Event: "result", Result: &Result{Status: "error", Error: err.Error()}})
 		return
 	}
-	send(clientMsg{Event: "pending", ID: r.ID, URL: b.URL(r), Summary: summary(r), Warning: r.Warning})
+	send(clientMsg{Event: "pending", ID: r.ID, URL: b.URL(r), Summary: summary(r), Warning: r.Warning,
+		Until: r.Expires.Local().Format("15:04")})
 	// a closed client connection ends the wait (and the request)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
