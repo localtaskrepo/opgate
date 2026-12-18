@@ -88,6 +88,10 @@ Rules:
   "opgate read" with several references (one approval; up to 8). "op item get <item> --vault {vault} --fields
   label=<a>,label=<b> --reveal" also goes through opgate; other op commands need Touch ID at the Mac and fail at once
   when nobody is there.
+- You can't store a value in 1Password through opgate: "op item create" and "op item edit" need Touch ID at the Mac.
+  Before you create or roll a secret (an API token, a password, a key), have a way to store it: the user creates and
+  stores it themselves, or confirms they are at the Mac watching for the 1Password prompt right then. If storing
+  fails, don't roll or create it again for a retry: ask the user once.
 `
 
 func guideText() string {

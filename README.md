@@ -19,7 +19,8 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   (the same references from the same script or command, folder and agent session). Deny needs no passkey.
 - **The `op` wrapper.** `~/.local/opgate/bin/op` routes `op read`, `op run`, `op document get` and
   `op item get … --fields … --reveal` through opgate and passes every other command unchanged to
-  `/opt/homebrew/bin/op`.
+  `/opt/homebrew/bin/op`. Storing values (`op item create`, `op item edit`) needs Touch ID at the Mac: agents
+  can't store a secret they create without the owner there.
 - **Modes** (`opgate mode`): `auto` (default) tries 1Password's own Touch ID prompt when someone is at the Mac (the phone
   if it isn't answered in `op_timeout`) and the phone straight away when nobody is; `phone`; `touchid` (1Password only).
 - **Keys that never reach the agent** (`opgate run --proxy --host api.example.com [--header x-api-key] --env
