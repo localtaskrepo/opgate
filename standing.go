@@ -95,11 +95,10 @@ func parseSchedule(s string) (*schedule, error) {
 		tm = ":00"
 	}
 	if m, ok := strings.CutPrefix(tm, ":"); ok {
-		n, err := strconv.Atoi(m)
-		if err != nil || len(m) != 2 || n > 59 {
+		if len(m) != 2 || m[0] < '0' || m[0] > '5' || m[1] < '0' || m[1] > '9' {
 			return nil, fmt.Errorf("at %q: not a minute: %q (:MM, every hour)", s, tm)
 		}
-		sc.at, sc.hourly = n, true
+		sc.at, sc.hourly = int(m[0]-'0')*10+int(m[1]-'0'), true
 		return sc, nil
 	}
 	t, err := time.Parse("15:04", tm)

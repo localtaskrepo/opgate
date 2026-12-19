@@ -69,7 +69,7 @@ func TestParseSchedule(t *testing.T) {
 		t.Errorf("hourly: %+v %v", sc, err)
 	}
 	for _, bad := range []string{"", "Mon-Fri", "Mon-Frx 07:00", "Mon 7", "25:00", "Mon 07:00 08:00", ":60", ":5",
-		"hourly :15", ":xx"} {
+		"hourly :15", ":xx", ":-1", ":+1", "Mon-Fri :-1"} {
 		if _, err := parseSchedule(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
