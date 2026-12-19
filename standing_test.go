@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -809,6 +810,91 @@ func TestStandingRevokeStopsARunInProgress(t *testing.T) {
 		t.Fatal("a run is still registered after Revoke returned")
 	}
 	e.b.stRuns.Wait()
+}
+
+// Revoke stops a run in progress before it reads the control item for the rule's version: a slow 1Password doesn't
+// keep the run going, and a rule from before the revoke doesn't start meanwhile.
+func TestStandingRevokeStopsTheRunBeforeReadingTheField(t *testing.T) {
+	e, dir := slowEnv(t)
+	tick(e, "2026-11-30 07:45")
+	tag := standingTag(t, e)
+	rules, _ := e.b.standingRules(t.Context()) // read before the revoke
+	var block atomic.Bool
+	release := make(chan struct{})
+	e.store.resolve = func() {
+		if block.Load() {
+			<-release
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "slow"), nil, 0o600)
+	os.Remove(filepath.Join(dir, "started"))
+	e.b.standingTick(at(t, "2026-12-01 07:45"))
+	for i := 0; ; i++ {
+		if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+			break
+		}
+		if i > 200 {
+			t.Fatal("the run didn't start")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	block.Store(true) // the script has its values: from now on every 1Password read hangs
+	done := make(chan error, 1)
+	go func() { _, _, err := e.b.Revoke(tag, false); done <- err }()
+	for i := 0; ; i++ {
+		e.b.mu.Lock()
+		left := len(e.b.stActive)
+		e.b.mu.Unlock()
+		if left == 0 {
+			break
+		}
+		if i > 200 {
+			close(release)
+			t.Fatal("the run kept going while Revoke waited for the control item")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if o, out := outcome(t, e); o.Error != errStandingRevoked.Error() || out != "" {
+		close(release)
+		t.Fatalf("run stopped by Revoke: %+v, report %q", o, out)
+	}
+	if _, _, ok := e.b.startRun(rules[0]); ok {
+		close(release)
+		t.Fatal("a rule from before the revoke started while Revoke read the control item")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Revoke returned while the control item couldn't be read: %v", err)
+	default:
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	e.b.stRuns.Wait()
+}
+
+// A revoke saved with the version the control item has now isn't ended by a tick still holding the rules from before
+// the owner's change (cached, or read just before Revoke): only a read of the field after it shows another version.
+func TestStandingRevokeKeptAgainstOlderCachedRules(t *testing.T) {
+	e, _ := standingEnv(t)
+	tick(e, "2026-11-30 07:45")
+	old, _ := e.b.standingRules(t.Context())
+	rules := []map[string]any{}
+	json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+	rules[0]["at"] = "Mon-Fri 07:50"
+	setRules(e, rules)
+	if _, _, err := e.b.Revoke(standingTag(t, e), false); err != nil {
+		t.Fatal(err)
+	}
+	e.b.runStanding(old[0], at(t, "2026-12-01 07:45")) // as a tick holding the old rules would, after Revoke
+	if o, _ := outcome(t, e); o.Error != errStandingRevoked.Error() {
+		t.Fatalf("the old rule ran after the revoke: %+v", o)
+	}
+	tick(e, "2026-12-01 07:50")
+	if o, _ := outcome(t, e); !o.Scheduled.Equal(at(t, "2026-12-01 07:45")) || o.Error != errStandingRevoked.Error() {
+		t.Fatalf("the changed rule ran after the revoke: %+v", o)
+	}
 }
 
 // A run the schedule queued before Revoke, starting after it, never reads the values or starts the script.

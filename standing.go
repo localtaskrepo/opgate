@@ -45,6 +45,7 @@ type standingRule struct {
 	At     string   `json:"at"`
 
 	sched *schedule
+	read  uint64 // the read of the field this rule came from (Broker.stReads)
 }
 
 // schedule is a weekly run time in the Mac's local time: days (Sunday = 0) and minutes since midnight, or with
@@ -237,13 +238,17 @@ func (b *Broker) cacheStandingLocked(raw string, read bool) {
 	for _, e := range errs {
 		log.Printf("standing: %v", e)
 	}
+	b.stReads++
+	for i := range rules {
+		rules[i].read = b.stReads
+	}
 	b.stCache, b.stErrs, b.stNames, b.stRead, b.stUntil = rules, errs, names, true, b.now().Add(b.stCacheFor)
 }
 
 // ruleVersionNow is the version of the rule in the control item, read now rather than from the cache: Revoke pauses
 // the rule as the owner last changed it, also before that change first ran. If the read fails, the cached rules
-// answer; "" when neither has the rule.
-func (b *Broker) ruleVersionNow(name string) string {
+// answer; "" when neither has the rule. Also says which read of the field the answer came from.
+func (b *Broker) ruleVersionNow(name string) (string, uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	b.stMu.Lock()
@@ -253,10 +258,10 @@ func (b *Broker) ruleVersionNow(name string) string {
 	}
 	for _, r := range b.stCache {
 		if r.Name == name {
-			return r.version()
+			return r.version(), b.stReads
 		}
 	}
-	return ""
+	return "", b.stReads
 }
 
 // fieldNames is every rule name in the field, also of rules left out, or nil when the field isn't a JSON list.
@@ -460,24 +465,32 @@ func (r standingRule) version() string {
 const standingRevokedBlob = "standing-revoked"
 
 // ruleRevokedLocked says whether the owner revoked this version of the rule (b.mu held). A changed rule is no longer
-// revoked; standingTick saves that.
+// revoked; standingTick saves that. Only a rule read from the field at or after the read the revoke's version came
+// from ends it: a tick holding older cached rules, or one running while Revoke still reads the field, doesn't.
 func (b *Broker) ruleRevokedLocked(rule standingRule) bool {
 	v, ok := b.revokedRules[rule.Name]
-	if ok && v != rule.version() {
+	if ok && v != rule.version() && rule.read >= b.revokedAt[rule.Name] {
 		delete(b.revokedRules, rule.Name)
+		delete(b.revokedAt, rule.Name)
 		b.revokedDirty = true
 		return false
 	}
 	return ok
 }
 
-// revokeRuleLocked pauses this version of the rule, the one in the control item now, or the one that last ran when
-// that isn't known (b.mu held); saveRevokedRules keeps it.
-func (b *Broker) revokeRuleLocked(name, version string) {
+// revokePending marks a revoke whose version Revoke is still reading from the field: no rule ends it meanwhile.
+const revokePending = ^uint64(0)
+
+// revokeRuleLocked pauses this version of the rule, read from the field at read, or the one that last ran when that
+// isn't known (b.mu held); saveRevokedRules keeps it.
+func (b *Broker) revokeRuleLocked(name, version string, read uint64) {
 	if version == "" {
 		version = b.stVersion[name]
 	}
-	b.revokedRules[name] = version
+	if b.revokedAt == nil {
+		b.revokedAt = map[string]uint64{}
+	}
+	b.revokedRules[name], b.revokedAt[name] = version, read
 	b.revokedDirty = true
 }
 
@@ -495,6 +508,7 @@ func (b *Broker) retireRevokes() {
 	for name := range b.revokedRules {
 		if !names[name] {
 			delete(b.revokedRules, name)
+			delete(b.revokedAt, name)
 			b.revokedDirty = true
 		}
 	}

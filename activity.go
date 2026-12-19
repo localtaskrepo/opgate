@@ -179,17 +179,6 @@ func (b *Broker) activityURL(tag string) string { return b.cfg.PublicURL + "/u/"
 // Revoke ends what the activity allows; stop also ends running ssh sessions that used the key.
 // A standing rule's revoke is kept in the secret box; if that fails, it holds until opgate restarts and Revoke says so.
 func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
-	loadErr := b.loadRevokedRules() // before the lock: a rule revoked now is merged in once the box can be read
-	b.mu.Lock()
-	rule := ""
-	if a := b.activity[b.activityTags[tag]]; a != nil && a.Kind == "standing" {
-		rule = a.Rule
-	}
-	b.mu.Unlock()
-	version := ""
-	if rule != "" { // a 1Password read, so outside the lock
-		version = b.ruleVersionNow(rule)
-	}
 	b.mu.Lock()
 	a := b.activity[b.activityTags[tag]]
 	if a == nil {
@@ -202,7 +191,8 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 	}
 	var run *standingRun
 	if a.Kind == "standing" { // until the owner changes the rule; for good: delete it from the control item
-		b.revokeRuleLocked(a.Rule, version)
+		// the version that last ran for now: the control item is read below, after the run stopped
+		b.revokeRuleLocked(a.Rule, "", revokePending)
 		run = b.stActive[a.Rule] // under the same lock as the flag: no run starts after this
 	}
 	if g := b.grants[a.GrantKey]; a.Kind == "grant" && g != nil && g.Until.Equal(a.Until) { // not a newer grant
@@ -237,9 +227,15 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 			}
 		}
 	}
-	var keepErr error // after the run stopped: saving waits for the secret box
+	var keepErr error // after the run stopped: reading the control item and saving wait for 1Password and the box
 	if c.Kind == "standing" {
-		keepErr = loadErr
+		version, read := b.ruleVersionNow(c.Rule) // the rule as the owner last changed it, also before that ran
+		b.mu.Lock()
+		if b.revokedAt[c.Rule] == revokePending { // still revoked, and no other Revoke settled the version since
+			b.revokeRuleLocked(c.Rule, version, read)
+		}
+		b.mu.Unlock()
+		keepErr = b.loadRevokedRules() // a rule revoked now is merged in once the box can be read
 		if keepErr == nil {
 			keepErr = b.saveRevokedRules()
 		} else {

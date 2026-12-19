@@ -71,7 +71,8 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   run is in the audit log and a notice. Revoke sets the rule's flag and stops its run in progress under the same
   lock a run takes before it reads the values, and returns only after that run ended: no run gets the values after
   Revoke returns. The revoke lasts, also across restarts, until the owner changes the rule in the control item
-  after it (Revoke reads the rule first, so it also pauses a change that hasn't run yet);
+  after it (once the run stopped, Revoke reads the rule, so it also pauses a change that hasn't run yet; only a read
+  of the field after that ends the revoke, not rules cached from before);
   deleting the rule ends it for good, and its revoke with it (only after the field was read: a failed read keeps it).
   It is kept in the secret box, like which scheduled time each rule last ran for, so no file in the standing folder
   can skip or resume a run; opgate reads the box before each run, and while it can't, no rule runs. If saving the

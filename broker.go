@@ -142,6 +142,7 @@ type Broker struct {
 	activityTags map[string]string    // random tag (page, notifications) -> internal key
 	revokedRefs  map[string]bool      // autoloaded keys revoked on the phone: not loaded again by reload
 	revokedRules map[string]string    // standing rules revoked on the phone: name -> the version revoked (standing.go)
+	revokedAt    map[string]uint64    // the read of the field that revokedRules' version came from (revokePending: not yet)
 	revokedRead  bool                 // revokedRules was read from the secret box (stBox)
 	revokedDirty bool                 // revokedRules changed since it was saved
 	revokedSave  sync.Mutex           // one save of revokedRules at a time
@@ -162,6 +163,7 @@ type Broker struct {
 	stRead       bool
 	stNames      map[string]bool // every rule name in the field, also the ones left out; nil: the field wasn't read
 	stUntil      time.Time
+	stReads      uint64               // reads of the field so far; a rule carries the one it came from (standingRule.read)
 	stCacheFor   time.Duration        // how long the rules are cached (the service: 10 min; tests: 0)
 	stDir        string               // the runs' output (standing.go)
 	stLast       map[string]time.Time // rule name -> the scheduled time it last ran for, kept in stBox
