@@ -60,7 +60,10 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   asking. Every use is in the audit log and in a daily notice. List only keys whose use you accept unattended (for
   example git signing).
 - **Proxied requests** (`run --proxy`): once approved, every HTTPS request the command sends to an approved host
-  gets the value, without asking again, until the command exits (at most 4 h). Each is in the audit log.
+  and port (443 unless the host names one) gets the value in the approved headers, without asking again; other hosts
+  and ports get a tunnel and see only the placeholder. When the command exits, the owner revokes it or the duration
+  picked on the page ends (at most 1 h), whichever comes first, opgate closes the proxy and its open connections.
+  Each request is in the audit log.
 - **Standing rules** (the control item's `standing`): at the rule's time (daily or hourly), opgate itself runs the rule's script, if it
   still has the content hash the owner wrote down, with the rule's references on stdin. The interpreter its `#!` line
   names must be in `/bin` or `/usr/bin` and reads the checked bytes from a pipe, so no file agents can write is run. No
@@ -85,7 +88,8 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 
 - A secret, once delivered, is the agent's: opgate can revoke a grant or unload a key, not take a value back. With
   `opgate run --proxy` the value isn't delivered: the command holds a placeholder, and opgate adds the value only
-  to HTTPS requests to the approved hosts, in the approved headers. The command can still use the key against
+  to HTTPS requests to the approved hosts on their approved ports (443 unless written), in the approved headers;
+  other hosts and ports get a tunnel and see only the placeholder. The command can still use the key against
   those hosts while it runs (anything the API allows; when it exits, when the owner revokes it on the phone, or
   after the duration picked on the page, at most 1 h, opgate closes the proxy and its open connections and forgets
   the value), and a host that echoes request headers back would show it
