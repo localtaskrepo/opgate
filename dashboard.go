@@ -328,8 +328,9 @@ func (b *Broker) dismissedPath() string {
 
 func (b *Broker) loadDismissed() map[string]time.Time {
 	m := map[string]time.Time{}
-	if raw, err := os.ReadFile(b.dismissedPath()); err == nil && json.Unmarshal(raw, &m) != nil {
-		return map[string]time.Time{} // a broken file dismisses nothing; the next Dismiss rewrites it
+	// a broken file, or one holding null, dismisses nothing; the next Dismiss rewrites it
+	if raw, err := os.ReadFile(b.dismissedPath()); err == nil && (json.Unmarshal(raw, &m) != nil || m == nil) {
+		return map[string]time.Time{}
 	}
 	return m
 }

@@ -450,6 +450,23 @@ func TestDismissPastFailures(t *testing.T) {
 	}
 }
 
+func TestDismissAfterNullStateFile(t *testing.T) {
+	e := overviewEnv(t)
+	line := fmt.Sprintf(`{"time":%q,"id":"a","event":"notify-failed","kind":"secrets","detail":"no route"}`,
+		time.Now().Add(-time.Hour).Format(time.RFC3339))
+	os.WriteFile(e.b.cfg.AuditLog, []byte(line+"\n"), 0o600)
+	os.WriteFile(e.b.dismissedPath(), []byte("null"), 0o600)
+	if code, body := e.post("/dismiss", []byte(`{"key":"notify"}`)); code != 200 {
+		t.Fatalf("dismiss after a null state file: %d %s", code, body)
+	}
+	if _, page := e.getPage("/"); strings.Contains(page, "notifications failed") {
+		t.Error("dismissed failure still shown")
+	}
+	if raw, _ := os.ReadFile(e.b.dismissedPath()); !strings.HasPrefix(string(raw), `{"notify":`) {
+		t.Errorf("dismissed.json not rewritten as an object: %s", raw)
+	}
+}
+
 func TestOverviewStateAndHistory(t *testing.T) {
 	e := overviewEnv(t)
 	a := newAuthenticator("approve.example")
