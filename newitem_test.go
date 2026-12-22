@@ -260,7 +260,7 @@ func TestCLIStore(t *testing.T) {
 			t.Errorf("%s: %v: %s", ref, err, short(out, 300))
 		}
 	}
-	for stdin, want := range map[string]string{"": "empty", "\n": "empty", big + "xx\n": "longer than", "again": "exists already"} {
+	for stdin, want := range map[string]string{"": "empty", "\n": "empty", big + "xx\n": "longer than", storeValue: "exists already"} {
 		if out, err := store(storeRef, stdin); err == nil || !strings.Contains(out, want) {
 			t.Errorf("stdin %.10q: want %q, got %v: %s", stdin, want, err, out)
 		}
