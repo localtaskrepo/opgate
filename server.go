@@ -604,6 +604,7 @@ func serve() error {
 		errc <- srv.ListenAndServe()
 	}()
 	go b.standingLoop()
+	go b.audit.trimDaily()
 	log.Printf("opgate %s: requests %s, agent %s, page %s (%s)", version, cfg.Socket, cfg.AgentSocket, cfg.Listen, cfg.PublicURL)
 	// after the sockets are up: the first keychain read of a new build waits for the owner's answer at the Mac
 	go func() {

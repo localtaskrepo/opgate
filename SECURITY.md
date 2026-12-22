@@ -64,8 +64,8 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 ## What needs no approval
 
 - **Autoloaded ssh keys** (the control item's `autoload`) sign for any process of the user, agents included, without
-  asking. Every use is in the audit log and in a daily notice. List only keys whose use you accept unattended (for
-  example git signing).
+  asking. Every use is in the audit log (for 90 days) and in a daily notice. List only keys whose use you accept
+  unattended (for example git signing).
 - **Proxied requests** (`run --proxy`): once approved, every HTTPS request the command sends to an approved host
   and port (443 unless the host names one) gets the value in the approved headers, without asking again; other hosts
   and ports get a tunnel and see only the placeholder. When the command exits, the owner revokes it or the duration
