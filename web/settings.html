@@ -24,7 +24,7 @@
 
   <div class="lockbar" id="lockbar">
     {{if .Unlocked}}<span>Changes unlocked until {{.UnlockedUntil}}</span><button type="button" class="minibtn" id="lock">Lock</button>
-    {{else}}<span>Changes need your passkey (10 minutes)</span><button type="button" class="minibtn ok" id="unlock">Unlock with passkey</button>{{end}}
+    {{else}}<span>Changes need your passkey (10 minutes)</span><button type="button" class="minibtn ok unlock">Unlock with passkey</button>{{end}}
   </div>
   <div id="msg"></div>
   {{if .KeyErr}}<p class="note bad">Web push is not available: {{.KeyErr}}</p>{{end}}

@@ -65,6 +65,18 @@ func (e *env) getPage(path string, cookies ...*http.Cookie) (int, string) {
 	return resp.StatusCode, buf.String()
 }
 
+// unlocked is the cookie of a browser that passed the passkey check just now.
+func (e *env) unlocked() *http.Cookie {
+	token := randomID(32)
+	e.b.mu.Lock()
+	defer e.b.mu.Unlock()
+	if e.b.views == nil {
+		e.b.views = map[string]time.Time{}
+	}
+	e.b.views[token] = e.b.now().Add(viewFor)
+	return &http.Cookie{Name: viewCookie, Value: token}
+}
+
 // unlock runs the passkey check like the page does and returns the response's cookies.
 func (e *env) unlock(a *authenticator, flags byte) (int, string, []*http.Cookie) {
 	code, opts := e.post("/unlock/options", nil)
@@ -151,7 +163,7 @@ func TestUnlockShowsDetailsForTenMinutes(t *testing.T) {
 	if !found {
 		t.Error("unlock not audited")
 	}
-	if _, hist := e.getPage("/history"); !strings.Contains(hist, "Credential details") {
+	if _, hist := e.getPage("/history", c); !strings.Contains(hist, "History and details") {
 		t.Error("unlock not in the history")
 	}
 	// a made-up token, and the real one after 10 minutes, are locked
@@ -504,7 +516,7 @@ func TestDismissPastFailures(t *testing.T) {
 			t.Fatalf("dismiss %s: %d %s", k, code, body)
 		}
 	}
-	if _, page = e.getPage("/"); strings.Contains(page, "nothing was delivered") || strings.Contains(page, "notifications failed") {
+	if _, page = e.getPage("/", cookies...); strings.Contains(page, "nothing was delivered") || strings.Contains(page, "notifications failed") {
 		t.Error("dismissed failures still shown")
 	}
 	if !strings.Contains(page, "2 things need you") { // the snapshot's invalid and expiring credentials stay: not dismissable
@@ -514,7 +526,7 @@ func TestDismissPastFailures(t *testing.T) {
 	f, _ := os.OpenFile(e.b.cfg.AuditLog, os.O_APPEND|os.O_WRONLY, 0o600)
 	f.WriteString(line(-time.Minute, "d", "error", parse) + "\n")
 	f.Close()
-	if _, page = e.getPage("/"); !strings.Contains(page, "nothing was delivered: Backup bucket (S3)") {
+	if _, page = e.getPage("/", cookies...); !strings.Contains(page, "nothing was delivered: Backup bucket (S3)") {
 		t.Error("a new failure after the dismissal is hidden")
 	}
 	if st, _ := os.Stat(e.b.dismissedPath()); st == nil || st.Mode().Perm() != 0o600 {
@@ -573,7 +585,7 @@ func TestOverviewStateAndHistory(t *testing.T) {
 	if state() != s2 {
 		t.Error("an agent key use changed the page signature")
 	}
-	_, page := e.getPage("/")
+	_, page := e.getPage("/", e.unlocked())
 	if strings.Contains(page, `class="ev"`) || !strings.Contains(page, "routine hidden") {
 		t.Error("the history shows routine key uses")
 	}
@@ -584,7 +596,7 @@ func TestOverviewStateAndHistory(t *testing.T) {
 	}
 	e.approve(a, r, "", 0x05)
 	e.b.Wait(context.Background(), r)
-	if _, page = e.getPage("/"); !strings.Contains(page, `class="ev"`) || !strings.Contains(page, "Approved · test") {
+	if _, page = e.getPage("/", e.unlocked()); !strings.Contains(page, `class="ev"`) || !strings.Contains(page, "Approved · test") {
 		t.Error("the approved request isn't in the history")
 	}
 }
@@ -647,8 +659,9 @@ func TestHistoryPagesAndSearch(t *testing.T) {
 			now.Add(-time.Duration(i)*time.Second).Format(time.RFC3339), i))
 	}
 	os.WriteFile(e.b.cfg.AuditLog, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	c := e.unlocked()
 	items := func(query string) (map[string]any, string) {
-		code, body := e.getPage("/history/items?" + query)
+		code, body := e.getPage("/history/items?"+query, c)
 		var j map[string]any
 		if code != 200 || json.Unmarshal([]byte(body), &j) != nil {
 			t.Fatalf("%s: %d %s", query, code, body)
@@ -672,7 +685,7 @@ func TestHistoryPagesAndSearch(t *testing.T) {
 		t.Error("oldest first doesn't start with the oldest")
 	}
 	// the overview has the first page; /history leads there
-	if _, page := e.getPage("/"); strings.Count(page, `class="ev"`) != 20 || !strings.Contains(page, `id="tabs"`) {
+	if _, page := e.getPage("/", c); strings.Count(page, `class="ev"`) != 20 || !strings.Contains(page, `id="tabs"`) {
 		t.Error("the overview lacks the history's first page")
 	}
 	req, _ := http.NewRequest("GET", e.srv.URL+"/history", nil)

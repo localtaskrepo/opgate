@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"regexp"
 	"slices"
@@ -172,6 +173,25 @@ func (b *Broker) getActivity(tag string) (Activity, bool) {
 		_, c.Revoked = b.revokedRules[c.Rule] // a changed or deleted rule's revoke ended: Revoke again
 	}
 	return c, true
+}
+
+// activityFor is the activity as the browser may see it. What is allowed right now stays readable. Without the unlock
+// (dashboard.go) anything else loses its uses and count: a grant, approved key or proxied command that ended also its
+// title, which names what was asked for; a standing rule or autoloaded key keeps it, as it is no past request.
+func (b *Broker) activityFor(req *http.Request, tag string) (a Activity, locked, ok bool) {
+	a, ok = b.getActivity(tag)
+	if !ok || !b.unlockedUntil(req).IsZero() ||
+		slices.ContainsFunc(b.activeNow(b.now()), func(it activeItem) bool { return it.Tag == a.Tag }) {
+		return a, false, ok
+	}
+	a.Uses, a.Count = nil, 0
+	if a.Kind != "daily" && a.Kind != "standing" {
+		a.Title = "Ended permission"
+		if a.Revoked {
+			a.Title = "Revoked permission"
+		}
+	}
+	return a, true, true
 }
 
 func (b *Broker) activityURL(tag string) string { return b.cfg.PublicURL + "/u/" + tag }

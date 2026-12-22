@@ -106,7 +106,7 @@ func TestStoreCreatesItemAfterApproval(t *testing.T) {
 	}
 	out, _ := json.Marshal(res)
 	log, _ := os.ReadFile(e.b.audit.path)
-	_, overview := e.getPage("/")
+	_, overview := e.getPage("/", e.unlocked())
 	if !strings.Contains(string(log), `"approved"`) || !strings.Contains(overview, "Save New API token") {
 		t.Errorf("not in the log or the history: %s", log)
 	}
@@ -227,7 +227,7 @@ func TestStoreFailureIsAnErrorWithoutTheValue(t *testing.T) {
 		t.Fatalf("%d %+v", code, res)
 	}
 	log, _ := os.ReadFile(e.b.audit.path) // the one approval in it: enrolling the passkey
-	_, overview := e.getPage("/")
+	_, overview := e.getPage("/", e.unlocked())
 	if strings.Count(string(log), `"event":"approved"`) != 1 || !strings.Contains(overview, "Approved, but not saved") {
 		t.Errorf("log %s", log)
 	}

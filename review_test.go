@@ -463,7 +463,7 @@ func TestHistoryShowsCancelled(t *testing.T) {
 	if items := e.b.history(5); len(items) == 0 || statusLabel(items[0]) != "Cancelled" {
 		t.Fatalf("history %+v", items)
 	}
-	if _, page := e.getPage("/history"); !strings.Contains(page, "Cancelled") {
+	if _, page := e.getPage("/history", e.unlocked()); !strings.Contains(page, "Cancelled") {
 		t.Error("history page lacks Cancelled")
 	}
 }

@@ -339,8 +339,8 @@ if (act) {
     if (document.body.classList.contains('decided')) return;
     const s = await getJSON(`/u/${tag}/state`);
     if (s.found && s.count === Number(act.dataset.count) && String(s.revoked) === act.dataset.revoked &&
-      s.unkept === act.dataset.unkept) return;
-    if (document.querySelector('details[open], .open, .btn.busy')) stale(); else location.reload();
+      s.unkept === act.dataset.unkept && String(s.locked) === act.dataset.locked) return;
+    if (document.querySelector('details[open], .open, .btn.busy, .unlock:disabled')) stale(); else location.reload();
   });
   document.querySelectorAll('.uses .cmd').forEach(c => c.addEventListener('click', () => c.classList.toggle('open')));
   if (act.dataset.go === 'revoke' && $('revoke')) doRevoke(false);
@@ -389,6 +389,7 @@ if (events) {
       routine: routine.checked ? '1' : '', page: hist.page });
     try {
       const r = await fetch('/history/items?' + p, { cache: 'no-store' });
+      if (r.status === 403) return location.reload(); // the unlock ended: the page asks for the passkey again
       const j = await r.json();
       if (n !== seq) return; // a newer search is on its way
       if (j.error) throw new Error(j.error);
@@ -428,7 +429,8 @@ if (events) {
   if (routine.checked) again();
 }
 
-// overview: unlock the credential details with a passkey (10 min in this browser), lock again, load a revoked key
+// overview and activity: unlock the history and details with a passkey (10 min in this browser); overview: lock again,
+// load a revoked key
 const ovSay = t => { if ($('msg')) $('msg').textContent = t; };
 // unlockDetails asks for the passkey and opens the details in this browser (POST /dismiss needs it too)
 async function unlockDetails() {
@@ -447,8 +449,7 @@ async function unlockDetails() {
   });
 }
 const unlockSay = err => (err.name === 'NotAllowedError' ? 'Passkey cancelled.' : 'Not unlocked: ' + err.message);
-$('unlock')?.addEventListener('click', async e => {
-  const btn = e.currentTarget;
+document.querySelectorAll('.unlock').forEach(btn => btn.addEventListener('click', async () => {
   btn.disabled = true;
   ovSay('');
   try {
@@ -458,7 +459,7 @@ $('unlock')?.addEventListener('click', async e => {
     btn.disabled = false;
     ovSay(unlockSay(err));
   }
-});
+}));
 $('lock')?.addEventListener('click', async () => { await post('/lock').catch(() => {}); location.reload(); });
 document.querySelectorAll('.restore').forEach(btn => btn.addEventListener('click', async () => {
   btn.disabled = true;
@@ -537,7 +538,7 @@ if (document.body.dataset.sig) {
   live(async () => {
     const j = await getJSON('/overview/state');
     if (!j.sig || j.sig === sig) return;
-    if (ovBusy.on || hist.busy() || document.activeElement === cq || $('unlock')?.disabled) stale(); else location.reload();
+    if (ovBusy.on || hist.busy() || document.activeElement === cq || document.querySelector('.unlock:disabled')) stale(); else location.reload();
   });
 }
 

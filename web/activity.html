@@ -23,12 +23,13 @@
     <a class="btn home" href="/">Overview</a>
   </div>
 {{else}}
-  <section class="request" id="act" data-tag="{{.A.Tag}}" data-go="{{.Go}}" data-title="{{.A.Title}}" data-note="{{.RevokeNote}}" data-count="{{.A.Count}}" data-revoked="{{.A.Revoked}}" data-unkept="{{.Unkept}}" style="display:block">
+  <section class="request" id="act" data-tag="{{.A.Tag}}" data-go="{{.Go}}" data-title="{{.A.Title}}" data-note="{{.RevokeNote}}" data-count="{{.A.Count}}" data-revoked="{{.A.Revoked}}" data-unkept="{{.Unkept}}" data-locked="{{.Locked}}" style="display:block">
     <div class="main">
       <div class="top"><a class="brand" href="/"><span class="mark"><img src="/favicon.svg" alt=""></span>opgate <span class="hlink">· overview</span></a>
         <span class="timer">{{if .A.Revoked}}revoked{{else if .Until}}until {{.Until}}{{else}}today{{end}}</span></div>
       <div class="ask"><div class="kind">{{.KindLabel}}</div><h1>{{breakable .A.Title}}</h1></div>
-      <p class="note">{{.Done}} <b>{{.A.Count}}×</b>{{if or (eq .A.Kind "daily") (eq .A.Kind "standing")}} today{{end}}. Newest first{{if gt .A.Count (len .A.Uses)}} (last {{len .A.Uses}}){{end}}.</p>
+      {{if .Locked}}<div class="lockbar"><span>Past uses, with their commands</span><button type="button" class="minibtn ok unlock" aria-label="Unlock with passkey: past uses">Unlock with passkey</button></div>
+      {{else}}<p class="note">{{.Done}} <b>{{.A.Count}}×</b>{{if or (eq .A.Kind "daily") (eq .A.Kind "standing")}} today{{end}}. Newest first{{if gt .A.Count (len .A.Uses)}} (last {{len .A.Uses}}){{end}}.</p>{{end}}
       {{if .Unkept}}<p class="note"><b>Revoked until opgate restarts only:</b> {{.Unkept}}. Revoke again to keep it after a restart.</p>
       {{else if and .A.Revoked .RevokeNote}}<p class="note"><b>Revoked.</b> {{.RevokeNote}}</p>{{end}}
       <ol class="uses">

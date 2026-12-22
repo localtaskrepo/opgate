@@ -23,7 +23,7 @@
 
   <div class="lockbar" id="lockbar">
     {{if .Unlocked}}<span>Changes unlocked until {{.UnlockedUntil}}</span><button type="button" class="minibtn" id="lock">Lock</button>
-    {{else}}<span>Changes need your passkey (10 minutes)</span><button type="button" class="minibtn ok" id="unlock">Unlock with passkey</button>{{end}}
+    {{else}}<span>Changes need your passkey (10 minutes)</span><button type="button" class="minibtn ok unlock">Unlock with passkey</button>{{end}}
   </div>
   <div id="msg" role="status"></div>
   {{if .Err}}<p class="note bad">The local vault can't be used: {{.Err}}. Requests for local:// references are refused until then; 1Password references still work.</p>{{end}}

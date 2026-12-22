@@ -792,7 +792,7 @@ func TestHistoryPage(t *testing.T) {
 	e.post("/r/"+d.ID+"/deny", nil)
 	e.b.Wait(context.Background(), d)
 	open := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/x/y"}, Reason: "still waiting for the owner"})
-	_, page := e.getPage("/history")
+	_, page := e.getPage("/history", e.unlocked())
 	for _, want := range []string{"list the zones to check DNS", "Approved · test", "check dnsmasq on the router", "Denied", "/r/" + open.ID, "Waiting for you"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("history lacks %q", want)

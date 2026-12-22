@@ -149,7 +149,7 @@ func (v *auditView) addItem(l auditLine, agent string) {
 		v.items = append(v.items, &it)
 	case "unlocked":
 		it := base
-		it.Type, it.Status, it.By, it.Title = "view", "approved", l.By, "Credential details"
+		it.Type, it.Status, it.By, it.Title = "view", "approved", l.By, "History and details"
 		it.Reason = "unlocked with the passkey " + l.Detail
 		v.items = append(v.items, &it)
 	case "routed":

@@ -56,9 +56,9 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 - **The page** answers only its own host name and localhost, from localhost or the configured proxy addresses,
   refuses POSTs from any origin but its own pages (one without Origin only when the browser marks it same-origin)
   and sends a strict Content-Security-Policy.
-- **Unlocking** the overview's details (also needed to dismiss a past failure), changing notification settings and
-  storing, replacing or deleting local vault values use the same passkeys (10 minutes, an
-  HttpOnly, Secure, SameSite=Strict cookie held in memory) and are audited.
+- **Unlocking** the history, the past uses of what ended and the credential details (also needed to dismiss a past
+  failure), changing notification settings and storing, replacing or deleting local vault values use the same
+  passkeys (10 minutes, an HttpOnly, Secure, SameSite=Strict cookie held in memory) and are audited.
 - **Deny and Revoke need no passkey**: they only take access away.
 
 ## What needs no approval
@@ -141,9 +141,11 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   client that doesn't send the binding still gets signatures (logged as unbound), and the host's keys are only as
   right as known_hosts, which agents can edit. It stops a key approved for one host from being used for another by
   mistake, not by a process that means to.
-- **The approval page has no login for reading.** Anyone who reaches it sees pending requests (reasons, command
-  lines, folders, item names) and the history, and can deny requests and revoke grants and keys; only approving and
-  the unlocked details need a passkey. Behind a reverse proxy every visitor has the proxy's address. Keep the page
+- **The approval page has no login for reading.** Anyone who reaches it sees pending requests and what is
+  allowed right now (reasons, command lines, folders, item names), the names of scheduled rules, credential titles
+  and dates and the 30-day totals, and can deny requests and revoke grants and keys. Approving, the history and the
+  credential details need a passkey. The lock covers the page only: the audit log file stays readable to the user's
+  processes. Behind a reverse proxy every visitor has the proxy's address. Keep the page
   on localhost, the home network or a VPN, or put authentication in the proxy.
 - **Agents are recognised by name** from the process chain: Claude Code, Codex, Kilo and Antigravity
   (`identity.go`). Any other agent counts as the owner's own session when it runs under one of the owner's roots,

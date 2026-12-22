@@ -64,8 +64,9 @@
       {{if .When}}<div class="when">{{.When}}</div>{{end}}
     {{if .Link}}</a>{{end}}
     {{if .Raw}}<details class="raw"><summary>{{or .RawFrom "Message from 1Password"}}</summary><code>{{.Raw}}</code></details>{{end}}
-    {{if or .Restore .Dismiss}}<div class="acts">
+    {{if or .Restore .Dismiss .Unlock}}<div class="acts">
       {{if .Restore}}<button type="button" class="minibtn ok restore" data-ref="{{.Restore}}">Load it again</button>{{end}}
+      {{if .Unlock}}<button type="button" class="minibtn ok unlock" aria-label="Unlock with passkey: past failures">Unlock with passkey</button>{{end}}
       {{if .Dismiss}}<button type="button" class="minibtn dismiss" data-key="{{.Dismiss}}"{{if not $.Unlocked}} data-locked="1" title="Asks for your passkey first"{{end}}>Dismiss</button>{{end}}
     </div>{{end}}
   </li>{{end}}</ol>{{end}}
@@ -93,7 +94,7 @@
   </nav>
 
   <section class="panel" data-tab="history" role="tabpanel">
-    <div class="hsearch">
+    {{if .Unlocked}}<div class="hsearch">
       <input type="search" id="q" placeholder="Search: command, reason, agent, folder…" autocomplete="off" aria-label="Search the history">
       <button type="button" id="filt" class="iconbtn" aria-expanded="false" aria-controls="hfilters" title="Filters"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg></button>
     </div>
@@ -128,6 +129,7 @@
       <span id="count">{{.Hist.Label}}</span>
       <button type="button" class="minibtn" id="next" aria-label="Next page"{{if ge .Hist.Page .Hist.Pages}} disabled{{end}}>›</button>
     </div>
+    {{else}}<div class="lockbar"><span>Past requests and uses, with their reasons and commands</span><button type="button" class="minibtn ok unlock" aria-label="Unlock with passkey: history">Unlock with passkey</button></div>{{end}}
   </section>
 
   <section class="panel" data-tab="creds" role="tabpanel" hidden>
@@ -135,7 +137,7 @@
   <div class="counts">{{range .CredCounts}}<span class="c c-{{.Key}}"><b>{{.N}}</b> {{.Name}}</span>{{end}}<span class="c">checked {{.CredsChecked}}</span></div>
   <div class="lockbar" id="lockbar">
     {{if .Unlocked}}<span>Details unlocked until {{.UnlockedUntil}}</span><button type="button" class="minibtn" id="lock">Lock</button>
-    {{else}}<span>Where each one is stored, who uses it and how to rotate it</span><button type="button" class="minibtn ok" id="unlock">Unlock with passkey</button>{{end}}
+    {{else}}<span>Where each one is stored, who uses it and how to rotate it</span><button type="button" class="minibtn ok unlock" aria-label="Unlock with passkey: credential details">Unlock with passkey</button>{{end}}
   </div>
   {{if .Problems}}<ol class="hist creds">{{range .Problems}}{{template "cred" .}}{{end}}</ol>
   {{else}}<p class="note" style="font-size:14px">No credential is expired, invalid or expiring within its warning time.</p>{{end}}
@@ -161,10 +163,11 @@
     <div><div class="n">{{.Stats.KeyUses}}</div><div class="l">key uses without a prompt</div>{{if .Stats.Reused}}<div class="s">+ {{.Stats.Reused}} same-again reuses</div>{{end}}</div>
     <div><div class="n">{{.Stats.TouchID}}</div><div class="l">via 1Password on the Mac</div><div class="s">Touch ID</div></div>
   </div>
+  {{if not .Unlocked}}<div class="lockbar"><span>Which agents asked and which items they used</span><button type="button" class="minibtn ok unlock" aria-label="Unlock with passkey: agents and items">Unlock with passkey</button></div>{{end}}
   {{if .Stats.Agents}}<h3 class="sub3">By agent</h3>
   <ol class="toplist">{{range .Stats.Agents}}<li><span>{{.Name}}</span><b class="soft">{{.Requests}} requests · {{.KeyUses}} key uses</b></li>{{end}}</ol>{{end}}
   {{if .Stats.Top}}<h3 class="sub3">Most used</h3>
-  <ol class="toplist">{{range .Stats.Top}}<li><span>{{.Name}}<span class="sub">{{.Sub}}</span></span><b>{{.N}}</b></li>{{end}}</ol>{{end}}
+  <ol class="toplist">{{range .Stats.Top}}<li><span>{{.Name}} <span class="sub">{{.Sub}}</span></span><b>{{.N}}</b></li>{{end}}</ol>{{end}}
 
   </section>
 

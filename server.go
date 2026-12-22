@@ -289,6 +289,10 @@ func (b *Broker) handler() http.Handler {
 		http.Redirect(w, req, "/#history", http.StatusSeeOther)
 	})
 	mux.HandleFunc("GET /history/items", func(w http.ResponseWriter, req *http.Request) {
+		if b.unlockedUntil(req).IsZero() {
+			writeJSONStatus(w, http.StatusForbidden, map[string]string{"error": "locked: unlock with your passkey first"})
+			return
+		}
 		p := b.historyPage(parseHistQuery(req.URL.Query()))
 		var buf bytes.Buffer
 		if err := dashPage.ExecuteTemplate(&buf, "events", p); err != nil {
@@ -297,8 +301,8 @@ func (b *Broker) handler() http.Handler {
 		writeJSON(w, map[string]any{"html": buf.String(), "page": p.Page, "pages": p.Pages, "total": p.Total, "label": p.Label}, nil)
 	})
 	mux.HandleFunc("GET /u/{tag}", func(w http.ResponseWriter, req *http.Request) {
-		a, ok := b.getActivity(req.PathValue("tag"))
-		d := activityData{Found: ok, A: a}
+		a, locked, ok := b.activityFor(req, req.PathValue("tag"))
+		d := activityData{Found: ok, Locked: locked, A: a}
 		if req.URL.Query().Get("go") == "revoke" {
 			d.Go = "revoke"
 		}
@@ -329,14 +333,14 @@ func (b *Broker) handler() http.Handler {
 		}
 	})
 	mux.HandleFunc("GET /u/{tag}/state", func(w http.ResponseWriter, req *http.Request) {
-		a, ok := b.getActivity(req.PathValue("tag"))
+		a, locked, ok := b.activityFor(req, req.PathValue("tag"))
 		unkept := ""
 		if a.Kind == "standing" && a.Revoked {
 			b.mu.Lock()
 			unkept = b.revokeUnkeptLocked(a.Rule)
 			b.mu.Unlock()
 		}
-		writeJSON(w, map[string]any{"found": ok, "count": a.Count, "revoked": a.Revoked, "unkept": unkept}, nil)
+		writeJSON(w, map[string]any{"found": ok, "count": a.Count, "revoked": a.Revoked, "unkept": unkept, "locked": locked}, nil)
 	})
 	mux.HandleFunc("POST /u/{tag}/revoke", func(w http.ResponseWriter, req *http.Request) {
 		_, n, err := b.Revoke(req.PathValue("tag"), false)
@@ -411,6 +415,7 @@ type refView struct{ Item, Field, Vault string } // Vault: set outside the agent
 
 type activityData struct {
 	Found                bool
+	Locked               bool // activityFor left the uses out
 	A                    Activity
 	Go, KindLabel, Until string
 	RevokeNote           string // kind standing: what Revoke does and how long it lasts

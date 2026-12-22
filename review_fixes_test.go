@@ -100,7 +100,7 @@ func TestMalformedAuditLine(t *testing.T) {
 		fmt.Sprintf(`{"time":%q,"id":"after","event":"asked","kind":"secrets","refs":["op://Agents/After/b"],"reason":"after the long line"}`, time.Now().Format(time.RFC3339))}
 	os.WriteFile(e.b.cfg.AuditLog, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	for _, p := range []string{"/", "/history"} {
-		code, page := e.getPage(p)
+		code, page := e.getPage(p, e.unlocked())
 		if code != 200 {
 			t.Fatalf("%s: %d", p, code)
 		}

@@ -117,7 +117,7 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   stored is refused before anyone is asked.
 - **Activity and revoking.** Every use of a grant or key updates one notice. Revoke on the notice or page ends a
   grant, unloads a key or closes a `run --proxy` listener; the overview page lists open requests, live grants,
-  proxied commands and loaded keys, and the history.
+  proxied commands and loaded keys, and, after the passkey unlock, the history.
 - **Credential map** (optional, `opgate creds`): checks a registry of credentials (where stored, who uses them,
   expiry, last use; no values) and shows it on the overview (below).
 - **Project names** on the page and in notices: the repository's lotar `ui.name` and icon (`.tasks/config.yml`)
@@ -189,9 +189,11 @@ Passkeys need HTTPS (or localhost), so a phone reaches the page through a TLS re
 on a name like `opgate.example.net`, reachable from the phone at home or over a VPN.
 
 **Never make the page reachable from the internet** (no public tunnel or port forward) unless the proxy itself
-authenticates visitors. Approving needs a passkey, but reading does not: anyone who reaches the page sees pending
-requests with their reasons, command lines, folders and item names, and the history, and can deny requests and
-revoke grants and keys. All of that arrives from the proxy's address, so opgate can't tell visitors apart.
+authenticates visitors. Approving needs a passkey, and so do the history, the past uses of what ended and the
+credential details (one check opens them for 10 minutes in that browser). The rest doesn't: anyone who reaches the
+page sees pending requests and what is allowed right now, with reasons, command lines, folders and item names, the
+names of scheduled rules, the credentials' titles and dates and the 30-day totals, and can deny requests and revoke
+grants and keys. All of that arrives from the proxy's address, so opgate can't tell visitors apart.
 
 
 - The proxy forwards to port 8742 on the Mac and keeps the `Host` header: opgate answers only its own host name and

@@ -736,7 +736,7 @@ func TestStandingRunsInHistory(t *testing.T) {
 		if !strings.Contains(useTitle(a), titles[a.Outcome]) || titles[a.Outcome] == "" {
 			t.Errorf("notice %q for outcome %q", useTitle(a), a.Outcome)
 		}
-		_, page := e.getPage("/u/" + a.Tag)
+		_, page := e.getPage("/u/"+a.Tag, e.unlocked())
 		if !strings.Contains(page, html.EscapeString(want[a.Outcome])+" <b>1×</b>") || strings.Contains(page, "Used <b>") {
 			t.Errorf("activity page of a run with outcome %q doesn't say %q", a.Outcome, want[a.Outcome])
 		}

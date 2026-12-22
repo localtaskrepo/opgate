@@ -58,8 +58,8 @@ func wantChange(t *testing.T, ch <-chan struct{}, what string) {
 	}
 }
 
-func (e *env) state(path string) map[string]any {
-	code, body := e.getPage(path)
+func (e *env) state(path string, cookies ...*http.Cookie) map[string]any {
+	code, body := e.getPage(path, cookies...)
 	if code != 200 {
 		e.t.Fatalf("%s: %d %s", path, code, body)
 	}
@@ -127,7 +127,7 @@ func TestPagesHearAboutActivity(t *testing.T) {
 	ch := e.stream()
 	act := e.b.recordUse("k", Activity{Kind: "key", Title: "Server key"}, Use{Time: time.Now(), Command: "ssh router uptime"})
 	wantChange(t, ch, "a key use")
-	if s := e.state("/u/" + act.Tag + "/state"); s["count"] != float64(1) || s["revoked"] != false {
+	if s := e.state("/u/"+act.Tag+"/state", e.unlocked()); s["count"] != float64(1) || s["revoked"] != false {
 		t.Errorf("activity state %v", s)
 	}
 	if _, _, err := e.b.Revoke(act.Tag, false); err != nil {

@@ -4,10 +4,11 @@ package main
 // linked to its page with Revoke), then tabs: History (searched and paged on the server, /history/items), the
 // credential map's last run and the last 30 days in numbers.
 //
-// Anyone who can reach the page sees credential titles, status and dates. Where a credential is stored, who uses it,
-// how to rotate it and what its check said need a passkey check first: it unlocks them for 10 minutes in that
-// browser (an HttpOnly cookie) and nothing else. The details are rendered on the server only for an unlocked
-// browser, so a locked page never contains them.
+// Anyone who can reach the page sees open requests, what is allowed right now, and credential titles, status and
+// dates. The history (with what past failures were about and the items and agents behind the numbers), where a
+// credential is stored, who uses it, how to rotate it and what its check said need a passkey check first: it unlocks
+// them for 10 minutes in that browser (an HttpOnly cookie) and nothing else. They are rendered on the server only for
+// an unlocked browser, so a locked page never contains them.
 
 import (
 	"context"
@@ -36,6 +37,7 @@ const (
 	credsStaleAfter = 72 * time.Hour // the daily check counts as not running after 3 days
 	attentionWindow = 7 * 24 * time.Hour
 	statsWindow     = 30 * 24 * time.Hour
+	dismissNotify   = "notify" // Dismiss key of failed notifications
 )
 
 type attnItem struct {
@@ -48,6 +50,7 @@ type attnItem struct {
 	Link    string
 	Restore string // ref of a revoked autoloaded key: the page offers to load it again
 	Dismiss string // key for Dismiss (past failures only)
+	Unlock  bool   // stands for past failures a locked page doesn't describe: offer the passkey unlock
 }
 
 type activeItem struct {
@@ -90,7 +93,7 @@ type dashData struct {
 	Sig                     string // changes when anything on the page would (the page polls it)
 	Attention               []attnItem
 	Active                  []activeItem
-	Hist                    histPage // the History tab's first page
+	Hist                    histPage // the History tab's first page (empty when locked)
 	HasCreds                bool
 	CredsChecked            string
 	CredCounts              []countItem
@@ -110,7 +113,7 @@ type pendingUnlock struct {
 	until   time.Time
 }
 
-// BeginUnlock starts a passkey check for the credential details.
+// BeginUnlock starts a passkey check for the history and the credential details.
 func (b *Broker) BeginUnlock(ctx context.Context) (string, *protocol.CredentialAssertion, error) {
 	b.mu.Lock()
 	open := 0
@@ -176,7 +179,7 @@ func (b *Broker) FinishUnlock(ctx context.Context, id string, req *http.Request)
 	}
 	b.views[token] = now.Add(viewFor)
 	b.mu.Unlock()
-	b.audit.Log(&Request{RequestIn: RequestIn{Kind: "view", Reason: "credential details and notification settings"}, ID: id},
+	b.audit.Log(&Request{RequestIn: RequestIn{Kind: "view", Reason: "history, credential details and notification settings"}, ID: id},
 		"unlocked", by, "for "+human(viewFor))
 	return token, nil
 }
@@ -366,9 +369,14 @@ func (b *Broker) dashboard(req *http.Request) dashData {
 	d.Active = b.activeNow(now)
 	b.credsSection(&d, now)
 	st, attn := b.auditFacts(now, b.loadDismissed())
+	if d.Unlocked {
+		d.Hist = b.historyPage(histQuery{})
+	} else {
+		st.Top, st.Agents = nil, nil
+		attn = lockedFailures(attn)
+	}
 	d.Stats = st
 	d.Attention = append(d.Attention, attn...)
-	d.Hist = b.historyPage(histQuery{})
 	bad, warn := 0, 0
 	for _, a := range d.Attention {
 		if a.Level == "bad" {
@@ -394,9 +402,34 @@ func (b *Broker) dashboard(req *http.Request) dashData {
 	return d
 }
 
-// pageSig changes when the page would show something else (not with the clock or the unlock).
+// lockedFailures is what a locked page says about past failures: how many there are, but not of what. Failed
+// notifications name no request and stay.
+func lockedFailures(attn []attnItem) []attnItem {
+	var out []attnItem
+	n := 0
+	for _, a := range attn {
+		if a.Dismiss == dismissNotify {
+			out = append(out, a)
+		} else {
+			n++
+		}
+	}
+	if n == 0 {
+		return out
+	}
+	title := "1 past request or scheduled run failed"
+	if n > 1 {
+		title = fmt.Sprintf("%d past requests or scheduled runs failed", n)
+	}
+	return append([]attnItem{{Level: "bad", Title: title, Unlock: true,
+		Text: "Unlock with your passkey to see what failed and what helps."}}, out...)
+}
+
+// pageSig changes when the page would show something else (not with the clock). A page whose unlock ended reloads
+// with the next change, locked.
 func pageSig(d dashData) string {
 	h := sha256.New()
+	fmt.Fprintln(h, d.Unlocked)
 	for _, a := range d.Attention {
 		fmt.Fprintln(h, a.Level, a.Title, a.When, a.Dismiss)
 	}
@@ -691,10 +724,10 @@ func (b *Broker) auditFacts(now time.Time, dismissed map[string]time.Time) (stat
 		attn = append(attn, attnItem{Level: "bad", Title: fl.head + fl.title,
 			Text: fl.text, Raw: short(fl.raw, 300), RawFrom: fl.rawFrom, When: when, Dismiss: key})
 	}
-	if t, ok := dismissed["notify"]; notifyN > 0 && (!ok || t.Before(notifyLast)) {
+	if t, ok := dismissed[dismissNotify]; notifyN > 0 && (!ok || t.Before(notifyLast)) {
 		attn = append(attn, attnItem{Level: "warn", Title: fmt.Sprintf("Notifications failed %d× this week", notifyN),
 			Text: "The requests still waited on this page, but no push arrived (no device set up, the push service or the Mac's network).",
-			When: "last " + clock(now, notifyLast), Dismiss: "notify"})
+			When: "last " + clock(now, notifyLast), Dismiss: dismissNotify})
 	}
 	if len(lat) > 0 {
 		slices.Sort(lat)
