@@ -338,7 +338,7 @@ func (pr *prober) tls(ctx context.Context, p *Probe) Finding {
 	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: &tls.Config{ServerName: host, RootCAs: pr.roots}}
 	c, err := d.DialContext(ctx, "tcp", p.Address)
 	if err != nil {
-		return Finding{Valid: boolp(false), Detail: "TLS: " + err.Error()}
+		return tlsFailure(err)
 	}
 	defer c.Close()
 	conn, ok := c.(*tls.Conn)
@@ -350,6 +350,24 @@ func (pr *prober) tls(ctx context.Context, p *Probe) Finding {
 		return Finding{Detail: "no certificate"}
 	}
 	return Finding{Valid: boolp(true), Expires: certs[0].NotAfter, Detail: "issuer " + certs[0].Issuer.CommonName}
+}
+
+// tlsFailure is the finding for a connection that didn't come up. Only a server that answered can have a bad
+// certificate (or none for the name): a network failure is no verdict on it.
+func tlsFailure(err error) Finding {
+	if networkFailure(err) {
+		return Finding{Detail: "unreachable: " + err.Error()}
+	}
+	return Finding{Valid: boolp(false), Detail: "TLS: " + err.Error()}
+}
+
+func networkFailure(err error) bool {
+	if op, ok := errors.AsType[*net.OpError](err); ok {
+		return op.Op != "remote error" && op.Op != "local error" // crypto/tls reports TLS alerts as these
+	}
+	// the handshake's own errors: the server hung up, or our time ran out
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 var rdapBase = "https://rdap.org/domain/"
@@ -535,7 +553,7 @@ func parseTime(s string) (time.Time, error) {
 // ---------- opgate's own usage records
 
 // auditUses returns, per op:// reference, the last use and the number of uses in the last 30 days (events that
-// released a value or used a key: granted, released, key-used, routed, ...; asked/denied/expired don't count).
+// released a value or used a key: granted, released, key-used, proxied, routed, ...; the ones in notUse don't count).
 func auditUses(path string, now time.Time) map[string]struct {
 	Last  time.Time
 	Count int
@@ -550,7 +568,7 @@ func auditUses(path string, now time.Time) map[string]struct {
 	}
 	defer f.Close()
 	notUse := map[string]bool{"asked": true, "denied": true, "expired": true, "error": true, "cancelled": true, "revoked": true,
-		"undelivered": true, "notify-failed": true}
+		"undelivered": true, "notify-failed": true, "key-refused": true, "proxy-closed": true, "vault-changed": true}
 	for line := range auditLines(f) {
 		var e struct {
 			Time  string   `json:"time"`

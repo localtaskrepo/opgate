@@ -2,15 +2,25 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -139,20 +149,119 @@ func TestHTTPProbe(t *testing.T) {
 	}
 }
 
-func TestTLSProbeReadsExpiry(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	defer srv.Close()
-	pr := fixedProber()
-	pr.roots = x509.NewCertPool()
-	pr.roots.AddCert(srv.Certificate())
-	addr := strings.TrimPrefix(srv.URL, "https://")
-	f := pr.run(t.Context(), cred("cert", &Probe{Type: "tls", Address: addr, ServerName: "example.com"}))
-	if f.Valid == nil || !*f.Valid || !f.Expires.Equal(srv.Certificate().NotAfter) {
-		t.Errorf("valid %v expires %v (want %v): %s", f.Valid, f.Expires, srv.Certificate().NotAfter, f.Detail)
+// certServer serves a self-signed certificate for example.com that ends at notAfter, and returns the pool trusting it.
+func certServer(t *testing.T, notAfter time.Time) (string, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	pr.roots = x509.NewCertPool() // untrusted
-	if f = pr.run(t.Context(), cred("cert", &Probe{Type: "tls", Address: addr, ServerName: "example.com"})); f.Valid == nil || *f.Valid {
-		t.Errorf("an untrusted certificate must be invalid: %+v", f)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{"example.com"},
+		NotBefore: notAfter.AddDate(-1, 0, 0), NotAfter: notAfter, IsCA: true, BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // refused handshakes are the point
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	return srv.Listener.Addr().String(), roots
+}
+
+func TestTLSProbeJudgesCertificate(t *testing.T) {
+	good := time.Now().Add(100 * 24 * time.Hour).Truncate(time.Second)
+	addr, roots := certServer(t, good)
+	expiredAddr, expiredRoots := certServer(t, time.Now().Add(-time.Hour))
+	plain := httptest.NewServer(http.NotFoundHandler()) // answers, but not with TLS
+	defer plain.Close()
+	noCert := httptest.NewUnstartedServer(http.NotFoundHandler()) // answers with an alert: no certificate for the name
+	noCert.Config.ErrorLog = log.New(io.Discard, "", 0)
+	noCert.TLS = &tls.Config{GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		return nil, errors.New("no certificate for this name")
+	}}
+	noCert.StartTLS()
+	defer noCert.Close()
+	for _, c := range []struct {
+		name, addr, server string
+		roots              *x509.CertPool
+		valid              bool
+	}{
+		{"good", addr, "example.com", roots, true},
+		{"untrusted", addr, "example.com", x509.NewCertPool(), false},
+		{"wrong name", addr, "other.example", roots, false},
+		{"expired", expiredAddr, "example.com", expiredRoots, false},
+		{"not TLS", plain.Listener.Addr().String(), "example.com", roots, false},
+		{"handshake refused", noCert.Listener.Addr().String(), "example.com", roots, false},
+	} {
+		pr := fixedProber()
+		pr.roots = c.roots
+		f := pr.run(t.Context(), cred("cert", &Probe{Type: "tls", Address: c.addr, ServerName: c.server}))
+		if f.Valid == nil || *f.Valid != c.valid || strings.Contains(f.Detail, "unreachable") {
+			t.Errorf("%s: want valid %v: %+v", c.name, c.valid, f)
+		}
+		if c.valid && !f.Expires.Equal(good) {
+			t.Errorf("%s: expires %v, want %v", c.name, f.Expires, good)
+		}
+	}
+}
+
+// A certificate nobody saw is not an invalid one: a network failure gives no verdict.
+func TestTLSProbeUnreachableIsNoVerdict(t *testing.T) {
+	listen := func(serve func(net.Conn)) string {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				serve(c)
+			}
+		}()
+		return l.Addr().String()
+	}
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	for name, addr := range map[string]string{
+		"refused":           closed.Addr().String(),
+		"DNS":               "nothing.invalid:443",
+		"handshake timeout": listen(func(c net.Conn) { t.Cleanup(func() { c.Close() }) }),
+		"hung up":           listen(func(c net.Conn) { c.Close() }),
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		c := cred("cert", &Probe{Type: "tls", Address: addr, ServerName: "example.com"})
+		f := fixedProber().run(ctx, c)
+		cancel()
+		if f.Valid != nil || !strings.HasPrefix(f.Detail, "unreachable: ") {
+			t.Errorf("%s: want no verdict: %+v", name, f)
+		}
+		if r := evaluate(c, f, nil, testNow); r.Status != "unknown" {
+			t.Errorf("%s: status %s, want unknown", name, r.Status)
+		}
+		c.Expires = "2026-11-20"
+		if r := evaluate(c, f, nil, testNow); r.Status != "expiring" || r.ExpiresSrc != "declared" {
+			t.Errorf("%s: a declared expiry must still count: %+v", name, r)
+		}
+	}
+	// no route to host can't be provoked on every machine: the error as the dialer returns it
+	noRoute := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.EHOSTUNREACH)}
+	if f := tlsFailure(noRoute); f.Valid != nil || !strings.HasPrefix(f.Detail, "unreachable: ") {
+		t.Errorf("no route: want no verdict: %+v", f)
 	}
 }
 
@@ -309,6 +418,22 @@ func TestAuditUses(t *testing.T) {
 	}
 	if len(auditUses(filepath.Join(dir, "missing"), testNow)) != 0 {
 		t.Error("a missing audit log is no uses")
+	}
+}
+
+// Every event that released a value or used a key counts; refusals, a proxy's end and vault edits don't, also when newer.
+func TestAuditUsesByEvent(t *testing.T) {
+	for event, want := range map[string]int{
+		"proxied": 1, "key-used": 1, "granted": 1, "approved": 1, "routed": 1,
+		"key-refused": 0, "proxy-closed": 0, "vault-changed": 0,
+	} {
+		p := writeFile(t, t.TempDir(), "audit.jsonl", `{"time":"2026-11-01T09:00:00Z","event":"granted","refs":["op://Agents/X/c"]}
+{"time":"2026-11-02T09:00:00Z","event":"`+event+`","refs":["op://Agents/X/c"]}
+`)
+		u := auditUses(p, testNow)[refKey("op://Agents/X")]
+		if last := u.Last.UTC().Day(); u.Count != 1+want || last != 1+want {
+			t.Errorf("%s: count %d, last on day %d, want both %d", event, u.Count, last, 1+want)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -178,6 +180,36 @@ func TestHostLimitedKey(t *testing.T) {
 			t.Fatalf("refused %v, used %v", refused, used)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A refused key is logged with its reference and the reason, and is no use: no activity, no notice, no count.
+func TestKeyRefusedIsLoggedNotUsed(t *testing.T) {
+	e := newEnv(t)
+	e.b.audit = &Audit{path: filepath.Join(t.TempDir(), "audit.jsonl")}
+	ref, why := "op://Agents/opgate router key/private key", "connection bound to another host"
+	e.b.keyRefused(keyMeta{Ref: ref}, "SHA256:x", []proc{{PID: 1, Args: "ssh other uptime"}}, why)
+	raw, err := os.ReadFile(e.b.audit.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l struct {
+		Event, Kind, Reason, Detail string
+		Refs                        []string
+	}
+	if err := json.Unmarshal(raw, &l); err != nil { // also fails on a second line
+		t.Fatalf("%v: %s", err, raw)
+	}
+	if l.Event != "key-refused" || l.Kind != KindSSH || !slices.Equal(l.Refs, []string{ref}) || l.Detail != why || !strings.Contains(l.Reason, "ssh other uptime") {
+		t.Errorf("audit line %s", raw)
+	}
+	if u := auditUses(e.b.audit.path, time.Now()); len(u) != 0 {
+		t.Errorf("counted as a use: %v", u)
+	}
+	e.note.mu.Lock()
+	defer e.note.mu.Unlock()
+	if len(e.b.activity) != 0 || len(e.note.done) != 0 {
+		t.Errorf("recorded as a use: activities %v, notices %v", e.b.activity, e.note.done)
 	}
 }
 
