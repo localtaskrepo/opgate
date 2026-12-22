@@ -87,11 +87,12 @@ regexTarget = "secret"
 regexes = ['''^\{env\}[A-Z0-9_]+$''']
 
 # opgate's own: history.go's typeLabels maps the event type "1password" to its display name "1Password" (LOCA-786,
-# 2026-12-01). Only that value in history.go; any other value there, or "1Password" in another file, still fires.
+# 2026-12-01), also quoted in a diff attached to a ticket (OPGA-47, 2026-12-22). Only that value in history.go or such
+# a diff; any other value there, or "1Password" in another file, still fires.
 # Part of the generic-password rule above, like the shared allowlists (STD-475).
 [[rules.allowlists]]
-description = "opgate: the display name 1Password in history.go's typeLabels, not a secret"
+description = "opgate: the display name 1Password in history.go's typeLabels (or a diff of it), not a secret"
 condition = "AND"
-paths = ['''^history\.go$''']
+paths = ['''^history\.go$''', '''^\.tasks/@attachments/[^/]+\.diff\.[0-9a-f]{32}\.txt$''']
 regexTarget = "secret"
 regexes = ['''^1Password$''']
