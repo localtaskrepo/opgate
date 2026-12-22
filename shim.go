@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -73,11 +72,9 @@ func opShim(cfg Config, args []string) int {
 	case args[0] == "run":
 		var p *runArgs
 		if p, err = parseRun(args[1:]); errors.Is(err, errUnsupported) {
-			if !localRun(args[1:], os.Environ()) {
+			if err = localRun(args[1:], os.Environ()); err == nil {
 				return passthrough()
 			}
-			err = errors.New("op run with local:// references takes only --env-file, --account and --no-masking " +
-				"before the command; or use opgate run --env NAME=local://<vault>/<item>/<field>")
 		} else if err == nil {
 			err = shimRun(cfg, p)
 		}
@@ -107,29 +104,46 @@ func toRealOp(args, environ []string, mode string) bool {
 	if len(args) == 0 {
 		return true
 	}
-	if args[0] == "run" && localRun(args[1:], environ) {
+	if args[0] == "run" && localRun(args[1:], environ) != nil {
 		return false
 	}
 	return mode == ModeTouchID
 }
 
-// localRun: op run's arguments (after "run") name env files, or environ holds variables, with a local:// value.
-// Unknown flags are skipped, so a run opgate can't take over is still recognised (and refused, not passed on).
-func localRun(args, environ []string) bool {
+var errLocalRun = errors.New("op run with local:// references takes only --env-file, --account and --no-masking " +
+	"before the command; or use opgate run --env NAME=local://<vault>/<item>/<field>")
+
+// localRun: nil when the real op may get this op run (args: after "run"), errLocalRun when its env files or environ
+// hold a variable with a local:// value. When opgate can't read or parse an env file, that error if a local:// value
+// is possible, else nil (the real op reads the file itself). Unknown flags are skipped, so a run opgate can't take over is
+// still recognised (and refused, not passed on).
+func localRun(args, environ []string) error {
 	var files []string
 	for i := 0; i < len(args) && args[i] != "--"; i++ {
 		if v, ok := flagValue(args, &i, "--env-file"); ok {
 			files = append(files, v)
 		}
 	}
-	errLocal := errors.New("local")
 	_, err := runEnv(environ, files, func(refs []string) (map[string]string, error) {
 		if slices.ContainsFunc(refs, isLocalRef) {
-			return nil, errLocal
+			return nil, errLocalRun
 		}
 		return map[string]string{}, nil
 	})
-	return errors.Is(err, errLocal)
+	if err == nil || errors.Is(err, errLocalRun) {
+		return err
+	}
+	for _, kv := range environ {
+		if _, v, _ := strings.Cut(kv, "="); isLocalRef(v) {
+			return err
+		}
+	}
+	for _, f := range files {
+		if data, readErr := readEnvFile(f); errors.Is(readErr, errNotRegular) || strings.Contains(data, localScheme) {
+			return err
+		}
+	}
+	return nil
 }
 
 const awayHint = `op (opgate): nobody is at the Mac (%s), so 1Password can't ask for Touch ID, and %q isn't routed
@@ -408,7 +422,8 @@ func parseRun(args []string) (*runArgs, error) {
 }
 
 // runEnv builds the child environment: the current one plus env files, with every op:// or local:// value replaced by its
-// secret (each name once, so the child can't see the reference instead of the value).
+// secret (each name once, so the child can't see the reference instead of the value). An env file beats environ, a later
+// env file an earlier one. resolveFn runs only after every env file was read without an error.
 func runEnv(environ []string, envFiles []string, resolveFn func(refs []string) (map[string]string, error)) ([]string, error) {
 	vars := map[string]string{}
 	var order []string
@@ -424,23 +439,14 @@ func runEnv(environ []string, envFiles []string, resolveFn func(refs []string) (
 		}
 	}
 	for _, f := range envFiles {
-		fh, err := os.Open(f)
+		data, err := readEnvFile(f)
 		if err != nil {
 			return nil, err
 		}
-		sc := bufio.NewScanner(fh)
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			k, v, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
-			if !ok {
-				continue
-			}
-			set(strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"'`))
+		lookup := func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
+		if err := parseEnvFile(f, data, lookup, set); err != nil {
+			return nil, err
 		}
-		fh.Close()
 	}
 	var refs []string // each reference once: two variables may name the same one
 	for _, k := range order {

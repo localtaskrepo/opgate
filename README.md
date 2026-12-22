@@ -29,6 +29,16 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   the audit log name the reference, never the value. A denied or expired request, or one whose command stopped
   before the decision, stores nothing. It always goes to the phone, each value on its own (no "same again"), and
   needs a service account that can write (Requirements).
+- **Env files** (`op run --env-file`) follow 1Password's
+  [syntax rules](https://www.1password.dev/cli/secrets-environment-variables/): `NAME=VALUE` lines (also with
+  `export`), quoted values over several lines, `#` comments, `\` escapes, and `$VAR`, `${VAR}` and `${VAR:-default}`
+  except in single quotes. An env file beats the shell's environment, and the last file wins; `$VAR` is the value set
+  so far (earlier in the file, in an earlier file, else the shell's). A `#` after a value starts a comment only after a
+  space or tab. opgate refuses, with the file and line but never the text, before anyone is asked or the command
+  starts: a `$VAR` that isn't set, a `\` before anything but `$ " ' \ #` (in single quotes it is an ordinary
+  character), text after a closing quote, a template (`{{ op://… }}`) or a reference inside a longer value (the
+  reference must be the whole value), and text that isn't UTF-8. An env file must be a regular file, not a pipe such
+  as `<(…)`. In mode `touchid` the real `op` reads the files itself, unless they may hold a `local://` reference.
 - **Modes** (`opgate mode`): `auto` (default) tries 1Password's own Touch ID prompt when someone is at the Mac (the phone
   if it isn't answered in `op_timeout`) and the phone straight away when nobody is; `phone`; `touchid` (1Password only).
 - **Keys that never reach the agent** (`opgate run --proxy --host api.example.com [--header x-api-key] --env
