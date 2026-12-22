@@ -473,6 +473,10 @@ func runEnv(environ []string, envFiles []string, resolveFn func(refs []string) (
 }
 
 func shimRun(cfg Config, p *runArgs) error {
+	path, err := exec.LookPath(p.Argv[0])
+	if err != nil {
+		return err
+	}
 	cwd, _ := os.Getwd()
 	env, err := runEnv(os.Environ(), p.EnvFiles, func(refs []string) (map[string]string, error) {
 		reason, err := shimReason() // only when there is something to ask for
@@ -481,10 +485,6 @@ func shimRun(cfg Config, p *runArgs) error {
 		}
 		return resolve(cfg, refs, reason, "", cwd)
 	})
-	if err != nil {
-		return err
-	}
-	path, err := exec.LookPath(p.Argv[0])
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,6 +67,71 @@ func TestRunEnvReplacesRefsOnce(t *testing.T) {
 	want := []string{"A=va", "HOME=/h", "B=vb", "PLAIN=1"}
 	if !slices.Equal(env, want) {
 		t.Fatalf("env %v, want %v", env, want)
+	}
+}
+
+func TestRunLookupBeforeApproval(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir)
+	t.Setenv("OPGATE_REASON", "Check the deployment command")
+	t.Setenv("OPGATE_PRESENCE", "present")
+	t.Setenv("OPGATE_SOCKET", filepath.Join(dir, "s"))
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", cfg.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			c, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			t.Error("unexpected connection to the service")
+			c.Close()
+		}
+	}()
+	defer func() {
+		listener.Close()
+		<-done
+	}()
+
+	op := filepath.Join(dir, "op")
+	if err := os.WriteFile(op, []byte("#!/bin/sh\n: > \"$HOME/asked\"\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPGATE_REAL_OP", op)
+	const binding = "TOKEN=op://Agents/app/token"
+	file := writeEnvFile(t, binding)
+	for _, mode := range []string{ModePhone, ModeAuto} {
+		t.Setenv("OPGATE_MODE", mode)
+		for _, cmd := range []string{"missing", file} {
+			err := run([]string{binding}, []string{cmd}, os.Getenv("OPGATE_REASON"), dir)
+			if err == nil || !strings.Contains(err.Error(), cmd) {
+				t.Errorf("%s opgate run %q: %v", mode, cmd, err)
+			}
+			out, code := captureStderr(t, func() int {
+				return opShim(cfg, []string{"run", "--env-file", file, "--", cmd})
+			})
+			if code != 1 || !strings.Contains(out, cmd) {
+				t.Errorf("%s op run %q: %d %s", mode, cmd, code, out)
+			}
+		}
+	}
+	bad := writeEnvFile(t, "TOKEN=op://Agents/app/token\nBROKEN='")
+	if _, code := captureStderr(t, func() int {
+		return opShim(cfg, []string{"run", "--env-file", bad, "--", "missing"})
+	}); code != 1 {
+		t.Error("accepted a missing command with a bad env file")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "asked")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("1Password was asked")
 	}
 }
 

@@ -260,14 +260,14 @@ func run(envs []string, argv []string, reason, cwd string) error {
 		}
 		environ = append(environ, e)
 	}
+	path, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
 	cfg, _ := loadConfig()
 	env, err := runEnv(environ, nil, func(refs []string) (map[string]string, error) {
 		return resolve(cfg, refs, reason, short(strings.Join(argv, " "), 200), cwd)
 	})
-	if err != nil {
-		return err
-	}
-	path, err := exec.LookPath(argv[0])
 	if err != nil {
 		return err
 	}
