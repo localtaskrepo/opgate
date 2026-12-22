@@ -1,8 +1,9 @@
 // opgate: phone-approved access to a 1Password vault for agents on this Mac.
 //
 // Agents ask for secrets (or an ssh key for a while) with a reason; the owner gets a push, reviews the request on
-// the approval page (publicURL) and approves with a passkey. Secrets come from a read-only 1Password service account
-// whose token only this binary can read from the keychain. See README.md and SECURITY.md.
+// the approval page (publicURL) and approves with a passkey. Secrets come from a 1Password service account whose token
+// only this binary can read from the keychain; with write access, it also saves new items. See README.md and
+// SECURITY.md.
 package main
 
 import (
@@ -30,6 +31,8 @@ const usage = `opgate: phone-approved 1Password access for agents
                                                 CMD gets placeholders; opgate adds the values to requests to HOST
   opgate ssh-add --reason TEXT [--ttl 15m] [--host NAME] REF
                                                 load an ssh key into opgate's agent for a while (only for NAME)
+  opgate store --reason TEXT REF                save the value on stdin as a new 1Password item after approval (never
+                                                changes an existing item; one newline at the end is dropped)
   opgate mode [auto|phone|touchid]              show or set how secrets are fetched (also for "op read/run")
   opgate guide                                  how agents should use opgate (print this into your context)
   opgate status                                 pending requests, loaded keys and standing rules
@@ -43,11 +46,11 @@ const usage = `opgate: phone-approved 1Password access for agents
                                                 --fresh: again from a new process, without waiting for a prompt)
   opgate serve                                  run the service (the launch agent)
 
-The reason defaults to $OPGATE_REASON; without one, read, run and ssh-add are refused. Say what you are about to do
-and why; it is what the owner sees.
+The reason defaults to $OPGATE_REASON; without one, read, run, ssh-add and store are refused. Say what you are
+about to do and why; it is what the owner sees.
 
-read, run and ssh-add wait for the owner's decision up to --wait (default $OPGATE_WAIT, else max_wait: 2h unless
-config.json sets it; a longer --wait is cut to max_wait).
+read, run, ssh-add and store wait for the owner's decision up to --wait (default $OPGATE_WAIT, else max_wait: 2h
+unless config.json sets it; a longer --wait is cut to max_wait).
 `
 
 // clientWait is how long this command's requests ask to wait for a decision (--wait or $OPGATE_WAIT; 0: max_wait).
@@ -81,7 +84,7 @@ func main() {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	reason := fs.String("reason", os.Getenv("OPGATE_REASON"), "what for and why")
 	ttl := fs.Duration("ttl", 0, "ssh-add: how long the key should stay loaded (default 15m; the owner can change it)")
-	wait := fs.Duration("wait", envWait(), "read, run, ssh-add: how long to wait for the owner's decision (default $OPGATE_WAIT, else max_wait, 2h)")
+	wait := fs.Duration("wait", envWait(), "read, run, ssh-add, store: how long to wait for the owner's decision (default $OPGATE_WAIT, else max_wait, 2h)")
 	name := fs.String("name", "phone", "enroll: passkey name")
 	fresh := fs.Bool("fresh", false, "keychain-check: from a new process, without waiting for a prompt")
 	proxied := fs.Bool("proxy", false, "run: keep the values in opgate and add them to requests to --host (proxy.go)")
@@ -95,7 +98,7 @@ func main() {
 	cwd, _ := os.Getwd()
 
 	var err error
-	if cmd == "read" || cmd == "run" || cmd == "ssh-add" {
+	if cmd == "read" || cmd == "run" || cmd == "ssh-add" || cmd == "store" {
 		if err = needReason(*reason, `--reason "<action and target>" or OPGATE_REASON`); err != nil {
 			fmt.Fprintln(os.Stderr, "opgate:", err)
 			os.Exit(1)
@@ -142,6 +145,18 @@ func main() {
 		}
 		if _, err = request(RequestIn{Kind: KindSSH, Refs: fs.Args(), TTL: *ttl, Host: strings.Join(hosts, ""), Reason: *reason, Cwd: cwd}, ""); err == nil {
 			fmt.Fprintf(os.Stderr, "opgate: %s loaded (opgate status shows until when)\n", friendlyItem(fs.Arg(0)))
+		}
+	case "store":
+		if fs.NArg() != 1 {
+			err = errors.New("usage: <command that prints the value> | opgate store --reason TEXT op://<vault>/<item>/<field>")
+			break
+		}
+		var value string
+		if value, err = readStoreValue(os.Stdin); err != nil {
+			break
+		}
+		if _, err = request(RequestIn{Kind: KindStore, Refs: fs.Args(), Value: value, Reason: *reason, Cwd: cwd}, ""); err == nil {
+			fmt.Fprintf(os.Stderr, "opgate: saved as a new item: %s\n", fs.Arg(0))
 		}
 	case "enroll":
 		var res *Result

@@ -131,6 +131,10 @@ func pageTitle(r *Request) string {
 	if r.Kind == KindRestore {
 		return "Load " + friendlyItem(firstRef(r)) + " again"
 	}
+	if r.Kind == KindStore {
+		p, _ := splitRef(firstRef(r))
+		return "Save " + p.Item // the field and the vault are below it
+	}
 	if r.Kind != KindSecrets {
 		return capitalize(summary(r))
 	}

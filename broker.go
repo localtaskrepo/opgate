@@ -25,6 +25,7 @@ const (
 	KindSSH      = "ssh"      // load an ssh key into opgate's agent for a while
 	KindEnroll   = "enroll"   // register a passkey (the owner stores the result in 1Password)
 	KindRestore  = "restore"  // load a revoked autoloaded key again (created by the page, never by clients)
+	KindStore    = "store"    // save a value the client sent as a new 1Password item (newitem.go)
 	KindHandover = "handover" // give the keychain store to a new build of opgate (handover_darwin.go)
 )
 
@@ -41,6 +42,7 @@ type RequestIn struct {
 	Host   string        `json:"host,omitempty"`  // ssh: the only host the key may sign for (hostbind.go)
 	Proxy  *ProxySpec    `json:"proxy,omitempty"` // secrets: keep the values in opgate, add them on the way out (proxy.go)
 	Runs   string        `json:"runs,omitempty"`  // opgate run: the command that gets the values (joinRuns)
+	Value  string        `json:"value,omitempty"` // store: the secret; SubmitProcs moves it to Request.value at once
 }
 
 // Request is a pending or decided request. Caller is filled in by the server (peer process chain), not the client.
@@ -51,6 +53,7 @@ type Request struct {
 	Asker     Asker    `json:"-"`      // who asked, from the kernel's facts (identify)
 	Warning   string   `json:"-"`      // told to the client with the pending message
 	ident     string   // what a "same again" grant is tied to (identify); "": none, the caller's session is unknown
+	value     string   // store: the secret, until the request is decided; never shown or logged
 	procs     []proc
 	host      *hostLimit // ssh with Host: its keys from known_hosts, looked up before the owner is asked
 	Created   time.Time  `json:"created"`
@@ -132,6 +135,7 @@ type Broker struct {
 
 	kcSnapshot func() (map[string][]byte, error) // the keychain store, for a handover (serve: secretBoxSnapshot)
 	vault      *localStore                       // the local vault's page (vaultpage.go); nil: no page
+	creator    *itemCreator                      // opgate store (newitem.go); nil: store requests are refused
 
 	mu      sync.Mutex
 	pending map[string]*Request
@@ -244,6 +248,17 @@ func (b *Broker) validate(in *RequestIn) error {
 		if in.Host != "" && !hostName.MatchString(in.Host) {
 			return fmt.Errorf("not a host name: %q", in.Host)
 		}
+	case KindStore:
+		if len(in.Refs) != 1 {
+			return errors.New("store one value at a time, under one reference")
+		}
+		if _, err := parseStoreRef(in.Refs[0], b.cfg.ControlItem); err != nil {
+			return err
+		}
+		if err := checkStoreValue(in.Value); err != nil {
+			return err
+		}
+		in.TTL = 0
 	case KindRestore:
 		return errors.New("restore requests come from the page only")
 	case KindEnroll:
@@ -338,8 +353,15 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 	if err := b.validate(&in); err != nil {
 		return nil, err
 	}
+	value := in.Value
+	in.Value = ""
 	if err := b.checkRefs(in); err != nil {
 		return nil, err
+	}
+	if in.Kind == KindStore {
+		if err := b.checkStore(in, value, argsOf(ps)); err != nil {
+			return nil, err
+		}
 	}
 	if in.Kind == KindHandover {
 		if b.kcSnapshot == nil {
@@ -359,6 +381,9 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 	now := b.now()
 	r := &Request{RequestIn: in, ID: randomID(12), Caller: argsOf(ps), Created: now, Expires: now.Add(b.waitFor(in.Wait)),
 		done: make(chan struct{}), procs: ps, host: host}
+	if in.Kind == KindStore {
+		r.value = value
+	}
 	r.Asker, r.ident = identify(ps)
 	r.Challenge = challengeFor(r)
 	if in.Kind == KindEnroll { // another local process that sees the ID (opgate status) must not register its own key
@@ -534,6 +559,10 @@ func (b *Broker) finish(r *Request, res Result) {
 			if err != nil {
 				res = Result{Status: "error", Error: fmt.Sprintf("loading %s: %v", r.Refs[0], err)}
 			}
+		case KindStore:
+			if err := b.createItem(ctx, r); err != nil {
+				res = Result{Status: "error", Error: fmt.Sprintf("storing %s: %v", r.Refs[0], err)}
+			}
 		case KindHandover:
 			m, err := b.kcSnapshot()
 			if err == nil && len(m) == 0 {
@@ -546,6 +575,7 @@ func (b *Broker) finish(r *Request, res Result) {
 			res.Payload, _ = json.Marshal(m) // byte slices always encode
 		}
 	}
+	r.value = ""
 	r.mu.Lock()
 	r.result = res
 	r.mu.Unlock()

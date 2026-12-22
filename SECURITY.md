@@ -18,7 +18,12 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 
 - **The control item** in 1Password (`OPGATE_CONTROL_ITEM`), editable only by the owner: `passkeys` (which passkeys
   may approve), `autoload` (which ssh keys load without approval) and `standing` (which scripts opgate runs on a
-  schedule with which references). The service account only reads.
+  schedule with which references). opgate never writes to it (next point).
+- **What the service account may do**: with read access only, 1Password itself keeps opgate from changing anything.
+  `opgate store` needs write access, and 1Password has no right to create only: that token could also change and
+  delete items in the vault, the control item included. That opgate only creates items, each after a passkey approval,
+  and never one whose name is taken or is the control item's, is opgate's own rule, in its signed binary. Leave the
+  service account read-only if you don't use `opgate store`.
 - **The service account token** in a login keychain item of each build's own (account `store-<build>`), which only
   the build that created it reads without a prompt; any other build or program gets a dialog at the Mac. How signing
   keeps the access list stable and why it uses a local identity, not a Developer ID: README, "Why it is signed this

@@ -15,8 +15,8 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// TestDumpPage writes rendered approval pages (ssh, secrets, proxied secrets, one ref outside the agents' vault) with the stylesheet inlined to
-// $OPGATE_DUMP (manual visual check; skipped otherwise).
+// TestDumpPage writes rendered approval pages (ssh, secrets, proxied secrets, a value to save, one ref outside the
+// agents' vault) with the stylesheet inlined to $OPGATE_DUMP (manual visual check; skipped otherwise).
 func TestDumpPage(t *testing.T) {
 	out := os.Getenv("OPGATE_DUMP")
 	if out == "" {
@@ -50,10 +50,14 @@ func TestDumpPage(t *testing.T) {
 	ns, _ := e.b.Submit(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/Cloudflare DNS token/credential"},
 		Reason: "List the zones to check the DNS record for www.example.com", Cwd: "/Users/me/Development/acme-shop"},
 		[]string{"opgate read", "/bin/bash scripts/mac/cf-dns.sh GET /zones"})
+	newFakeVault(e)
+	st := e.ask(RequestIn{Kind: KindStore, Refs: []string{"op://Agents/Cloudflare DNS token 2027/credential"}, Value: "fixture",
+		Reason: "Save the new DNS token for www.example.com before the old one is revoked", Cwd: "/Users/me/Development/acme-shop"},
+		"opgate store", "/bin/bash scripts/mac/cf-roll-token.sh", claudeChain[1], claudeChain[2], claudeChain[3])
 	en, _ := e.b.Submit(RequestIn{Kind: KindEnroll, Name: "phone"}, nil)
 	css, _ := web.ReadFile("web/app.css")
 	pages := map[string]string{"ssh": "/r/" + r.ID, "secrets": "/r/" + sec.ID, "proxy": "/r/" + px.ID, "host": "/r/" + hr.ID,
-		"long": "/r/" + long.ID, "vault": "/r/" + vr.ID, "nosession": "/r/" + ns.ID, "enroll": "/enroll/" + en.ID + "?k=" + en.enrollKey, "gone": "/r/unknown"}
+		"long": "/r/" + long.ID, "vault": "/r/" + vr.ID, "nosession": "/r/" + ns.ID, "store": "/r/" + st.ID, "enroll": "/enroll/" + en.ID + "?k=" + en.enrollKey, "gone": "/r/unknown"}
 	for name, u := range pages {
 		_, page := e.getPage(u)
 		page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)

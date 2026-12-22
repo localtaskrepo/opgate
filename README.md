@@ -2,7 +2,7 @@
 
 opgate gives agents on a Mac (it recognises Claude Code, Codex, Kilo and Antigravity) access to a 1Password vault and to
 ssh keys, but only after the owner approves each request on the phone with a passkey. It runs as a launch agent, holds a
-read-only 1Password service account token in the login keychain, and wraps `op` so ordinary commands keep working.
+1Password service account token in the login keychain, and wraps `op` so ordinary commands keep working.
 What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
 
 ## How it works
@@ -19,8 +19,16 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   (the same references from the same script or command, folder and agent or terminal session). Deny needs no passkey.
 - **The `op` wrapper.** `~/.local/opgate/bin/op` routes `op read`, `op run`, `op document get` and
   `op item get … --fields … --reveal` through opgate and passes every other command unchanged to
-  `/opt/homebrew/bin/op`. Storing values (`op item create`, `op item edit`) needs Touch ID at the Mac: agents
-  can't store a secret they create without the owner there.
+  `/opt/homebrew/bin/op` (`op item create` and `op item edit` need Touch ID at the Mac).
+- **Saving a new secret** (`<command that prints it> | opgate store --reason "…" op://<vault>/<item>/<field>`): once
+  approved on the phone, the value from stdin becomes a new 1Password item with that one field. Existing items are
+  never changed: a name that is taken (also in other case or punctuation) is refused before anyone is asked, and
+  again if it was taken while the request waited. So are the control item's name, `local://` references, names with
+  characters 1Password's references don't allow, values that are empty, over 64 KB or not text, and a value that also
+  stands in the reason or a command line of the caller, which the page and the audit log show. The page, the push and
+  the audit log name the reference, never the value. A denied or expired request, or one whose command stopped
+  before the decision, stores nothing. It always goes to the phone, each value on its own (no "same again"), and
+  needs a service account that can write (Requirements).
 - **Modes** (`opgate mode`): `auto` (default) tries 1Password's own Touch ID prompt when someone is at the Mac (the phone
   if it isn't answered in `op_timeout`) and the phone straight away when nobody is; `phone`; `touchid` (1Password only).
 - **Keys that never reach the agent** (`opgate run --proxy --host api.example.com [--header x-api-key] --env
@@ -104,9 +112,12 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   Touch ID).
 - In 1Password:
   - A vault for the agents' secrets (the default is called `Agents`; any name works with `OPGATE_CONTROL_ITEM`).
-  - A [service account](https://developer.1password.com/docs/service-accounts/) with **read-only** access to that
-    vault. Save its token (`ops_…`) in an item of a vault the service account can't read, for example a field
-    `credential` in your private vault.
+  - A [service account](https://developer.1password.com/docs/service-accounts/) with access to that vault
+    only: read items, and for `opgate store` also write items (`op service-account create opgate --vault
+    "Agents:read_items,write_items"`). Without write access, `store` fails after the approval and everything else
+    works. A service account's access can't be changed later: to add writing, create a new one, run `opgate bootstrap`
+    with its token, then delete the old one. Save the token (`ops_…`) in an item of a vault the service account
+    can't read, for example a field `credential` in your private vault.
   - The control item in the agents' vault (default `op://Agents/opgate`), with two text fields and an optional
     third. Only the owner can edit it: it decides which passkeys may approve, which ssh keys load without approval
     and which scripts read secrets without asking.

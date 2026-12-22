@@ -27,10 +27,10 @@ func TestBuildValues(t *testing.T) {
 	}
 }
 
-// The guide tells agents before they create or roll a secret that they can't store it without someone at the Mac.
-func TestGuideSaysAgentsCantStoreSecrets(t *testing.T) {
+// The guide tells agents how to save a secret they create, and what to do when that fails.
+func TestGuideSaysHowToStoreSecrets(t *testing.T) {
 	g := guideText()
-	for _, want := range []string{"can't store a value in 1Password through opgate", "Before you create or roll a secret", "don't roll or create it again for a retry"} {
+	for _, want := range []string{"| opgate store --reason", `op://Agents/<new item name>/<field>`, "choose the name before you create the secret", "Don't create or roll it again for a retry"} {
 		if !strings.Contains(g, want) {
 			t.Errorf("guide lacks %q", want)
 		}

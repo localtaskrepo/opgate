@@ -555,10 +555,11 @@ func auditUses(path string, now time.Time) map[string]struct {
 		var e struct {
 			Time  string   `json:"time"`
 			Event string   `json:"event"`
+			Kind  string   `json:"kind"`
 			By    string   `json:"by"`
 			Refs  []string `json:"refs"`
 		}
-		if json.Unmarshal(line, &e) != nil || notUse[e.Event] {
+		if json.Unmarshal(line, &e) != nil || notUse[e.Event] || e.Kind == KindStore { // saving a value isn't using it
 			continue
 		}
 		if e.Event == "routed" && (e.By == Route1PasswordFailed || e.By == RouteOpAway) { // nothing was released

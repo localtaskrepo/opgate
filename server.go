@@ -437,6 +437,7 @@ type pageData struct {
 	Refs                       []refView
 	ProxyHosts                 []string // run --proxy: the only hosts the values go to
 	ProxyHeaders               string   // and the headers they go in
+	SaveIn                     string   // opgate store: the vault of the new item
 	Chain                      []string
 }
 
@@ -455,7 +456,7 @@ func (b *Broker) renderPage(w http.ResponseWriter, t *template.Template, r *Requ
 		d.Reason, d.Runs = splitReason(r.Reason)
 		d.Project, d.Icon = a.Project, projectIcons.url(a.Root)
 		d.KindLabel = map[string]string{KindSSH: "SSH key", KindSecrets: "Secrets", KindEnroll: "New passkey", KindRestore: "Load key again",
-			KindHandover: "New opgate build"}[r.Kind]
+			KindStore: "New 1Password item", KindHandover: "New opgate build"}[r.Kind]
 		d.Grantable = r.Kind == KindSecrets && r.ident != ""
 		d.Folder = shortHome(r.Cwd)
 		d.Refs = groupRefs(r.Refs, true)
@@ -464,6 +465,10 @@ func (b *Broker) renderPage(w http.ResponseWriter, t *template.Template, r *Requ
 		}
 		if r.Kind == KindHandover {
 			d.Refs = []refView{{Item: "opgate's keychain store", Field: "service account token, push key, settings, local vault key"}}
+		}
+		if r.Kind == KindStore {
+			p, _ := splitRef(firstRef(r)) // checked when it was asked
+			d.SaveIn, d.Refs = p.Vault, []refView{{Item: p.Item, Field: p.Field}}
 		}
 		d.Chain = slices.Clone(r.Caller)
 		if r.Kind == KindSSH {
@@ -558,6 +563,7 @@ func serve() error {
 		return err
 	}
 	b.vault = vault
+	b.creator = newItemCreator()
 	b.push = notify
 	b.kcSnapshot = secretBoxSnapshot
 	b.passkeyCache = time.Minute

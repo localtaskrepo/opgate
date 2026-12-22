@@ -18,8 +18,9 @@ import (
 )
 
 // The approving passkeys live in the 1Password item <ControlItem>, field "passkeys" (JSON list of credentials).
-// The service account can only read that vault, so nothing on this Mac (agents included) can add a passkey: an
-// enrollment only prints the credential, and the owner pastes it into 1Password.
+// Nothing on this Mac (agents included) can add a passkey: only opgate has the service account's token, and opgate
+// writes nothing but new items, never one with the control item's name (newitem.go). An enrollment only prints the
+// credential, and the owner pastes it into 1Password.
 
 // owner is the single WebAuthn user.
 type owner struct{ creds []webauthn.Credential }

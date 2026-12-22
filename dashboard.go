@@ -268,6 +268,10 @@ var modeTexts = map[string]string{
 func explainError(detail string) string {
 	d := strings.ToLower(detail)
 	switch {
+	case strings.HasPrefix(d, "storing ") && (strings.Contains(d, "exist already") || strings.Contains(d, "exists already")): // before the read errors: item names can say anything
+		return "An item with that name was created while the request waited. Nothing was changed: the agent has to use another name."
+	case strings.HasPrefix(d, "storing "):
+		return "1Password didn't confirm the new item. Check that opgate's service account may write to the vault (README, Requirements)."
 	case strings.Contains(d, "invalid character in secret reference") || strings.Contains(d, "could not be parsed"):
 		return "1Password couldn't read a name in the reference (characters like ( ) aren't allowed there). Since opgate 0.14 such names are looked up instead: asking again works."
 	case strings.Contains(d, "several") && strings.Contains(d, "match"):
@@ -644,7 +648,7 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 		case "asked":
 			st.Requests++
 			asked[l.ID] = l.Time
-			uses = true
+			uses = l.Kind != KindStore
 			if l.By != "page" {
 				agent().Requests++
 			}
@@ -682,8 +686,11 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 			st.Failed++
 			if recent {
 				title, head := "a request", "Approved, but nothing was delivered: "
-				if len(l.Refs) > 0 && (l.Kind == KindSecrets || l.Kind == KindSSH || l.Kind == KindRestore) {
+				if len(l.Refs) > 0 && (l.Kind == KindSecrets || l.Kind == KindSSH || l.Kind == KindRestore || l.Kind == KindStore) {
 					title = pageTitle(&Request{RequestIn: RequestIn{Kind: l.Kind, Refs: l.Refs}})
+				}
+				if l.Kind == KindStore {
+					head = "Approved, but not saved: "
 				}
 				addFailure(title, l.Time, failure{title: title, head: head, text: explainError(l.Detail), raw: l.Detail})
 			}

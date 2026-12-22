@@ -137,6 +137,7 @@ through opgate. For secrets use one of these (they go to the owner's phone):
   op read "op://<vault>/<item>/<field>"
   op run --env-file=<file with VAR=op://...> -- <command>      (several secrets, one approval)
   op item get "<item>" --vault <vault> --fields label=<a>,label=<b> --reveal
+To save a new secret: <command that prints it> | opgate store --reason "..." "op://<vault>/<new item>/<field>"
 To wait for Touch ID anyway: OPGATE_WAIT_FOR_TOUCHID=1
 `
 

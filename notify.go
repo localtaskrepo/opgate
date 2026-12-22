@@ -21,6 +21,13 @@ func summary(r *Request) string {
 		return "register passkey " + r.Name
 	case KindRestore:
 		return "load " + friendlyItem(firstRef(r)) + " again"
+	case KindStore:
+		p, _ := splitRef(firstRef(r)) // the item's full name: this is what it will be called
+		s := fmt.Sprintf("save %s (%s)", p.Item, p.Field)
+		if p.Vault != vault() {
+			s += " in " + p.Vault
+		}
+		return s
 	case KindHandover:
 		return "hand opgate's keychain store to the new build " + r.Name[:min(8, len(r.Name))]
 	}
