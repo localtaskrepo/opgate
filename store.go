@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -60,13 +61,13 @@ func (s *opStore) Resolve(ctx context.Context, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var v string
 	if base, ok := strings.CutSuffix(ref, "?document"); ok {
-		return readDocument(ctx, c, base)
+		v, err = readDocument(ctx, c, base)
+	} else {
+		v, err = readWithFallback(ctx, sdkDirectory{c}, ref, func(r string) (string, error) { return c.Secrets().Resolve(ctx, r) })
 	}
-	v, err := readWithFallback(ctx, sdkDirectory{c}, ref, func(r string) (string, error) { return c.Secrets().Resolve(ctx, r) })
-	if err != nil && authError(err) {
-		s.reset() // a rotated token (opgate bootstrap) takes effect on the next read, without a restart
-	}
+	s.dropRefused(c, err)
 	return v, err
 }
 
@@ -78,23 +79,51 @@ func (s *opStore) Check(ctx context.Context, ref string) error {
 		return err
 	}
 	err = checkItem(ctx, sdkDirectory{c}, ref)
-	if err != nil && authError(err) {
-		s.reset()
-	}
+	s.dropRefused(c, err)
 	return err
 }
 
-func (s *opStore) reset() {
+// dropRefused forgets c when err says 1Password refused it: the next read signs in again with the token then in the
+// keychain (a rotated one from `opgate bootstrap`), without a restart. A client made since c is kept.
+func (s *opStore) dropRefused(c *onepassword.Client, err error) {
+	if err == nil || !authError(err) {
+		return
+	}
 	s.mu.Lock()
-	s.c = nil
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.c == c {
+		s.c = nil
+	}
 }
 
-// authError: the service account token was refused (rotated, revoked or expired).
+// authErrorTexts are the SDK core's messages for a refused token or session. The SDK (0.4.1) has no error type for
+// them; the core renews sessions itself, so any call on an existing client can return one.
+var authErrorTexts = []string{
+	"bad service account token",
+	"invalid service account token",
+	"service account token's throttle token is invalid",
+	"session expired",
+	"you are not authenticated",
+	"bad credentials",
+	"authentication error",
+	"cannot reauthorize this device",
+	"unauthorized", // HTTP 401
+}
+
+// authError: 1Password refused the service account token or its session (rotated, revoked or expired). Of a wrapped
+// error only the innermost ones count: the text around them can hold vault and item names.
 func authError(err error) bool {
-	e := strings.ToLower(err.Error())
-	return strings.Contains(e, "unauthori") || strings.Contains(e, "authenticat") || strings.Contains(e, "invalid token") ||
-		strings.Contains(e, "token") && strings.Contains(e, "expired")
+	switch e := err.(type) { //nolint:errorlint // walks the wrapped errors itself, one at a time
+	case noMatch, unknownRef, *onepassword.RateLimitExceededError:
+		return false
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), authError)
+	case interface{ Unwrap() error }:
+		return authError(e.Unwrap())
+	}
+	text := strings.ToLower(err.Error())
+	return !strings.Contains(text, "rate limit exceeded") &&
+		slices.ContainsFunc(authErrorTexts, func(t string) bool { return strings.Contains(text, t) })
 }
 
 // readDocument finds vault and item by name (refs.go rules; the SDK reads files by ID) and returns the content.
