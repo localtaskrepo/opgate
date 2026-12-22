@@ -177,12 +177,9 @@ type Broker struct {
 	stVersion    map[string]string       // rule name -> the version of its last run, guarded by mu (Revoke pauses it)
 	views        map[string]time.Time    // view token (cookie) -> until
 
-	dismissMu  sync.Mutex // dismissed.json
-	signMu     sync.Mutex // signcounts.json (passkey.go)
-	cacheMu    sync.Mutex // the overview's audit facts
-	factsKey   string
-	factsStats statsView
-	factsAttn  []attnItem
+	dismissMu sync.Mutex // dismissed.json
+	signMu    sync.Mutex // signcounts.json (passkey.go)
+	auditLog  auditView  // the audit log for the overview and the history (auditview.go)
 }
 
 var buildIDPattern = regexp.MustCompile(`^[0-9a-f]{24}$`)

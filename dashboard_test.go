@@ -409,7 +409,7 @@ func TestOverviewNumbersAndProblemsFromTheAuditLog(t *testing.T) {
 		`not json`,
 	}
 	os.WriteFile(e.b.cfg.AuditLog, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
-	st, attn := e.b.scanAudit(now, nil)
+	st, attn := e.b.auditFacts(now, nil)
 	if st.Requests != 5 || st.Approved != 2 || st.Denied != 1 || st.Failed != 1 || st.Cancelled != 1 || st.Reused != 1 || st.KeyUses != 1 || st.TouchID != 1 ||
 		st.Outcomes != "2 approved · 1 denied · 1 failed · 1 cancelled" {
 		t.Errorf("numbers %+v", st)

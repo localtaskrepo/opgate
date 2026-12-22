@@ -1,10 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,10 +25,11 @@ type HistItem struct {
 	Command string
 	Folder  string
 	Project string // the repository the agent worked in (lines from 0.18.2 on)
-	Icon    string // its icon (/project-icon/…), "" without one
+	Icon    string // its icon (/project-icon/…), "" without one; looked up for the items a page shows
 	Status  string // approved, denied, expired, cancelled, error, pending, reused, used, touchid, failed, passed
 	By      string
 	TTL     string
+	root    string // the repository's folder, for Icon
 }
 
 type auditLine struct {
@@ -59,154 +58,125 @@ func standingItem(it *HistItem, detail string) {
 	}
 }
 
-// history reads the audit log and returns its newest limit events, newest first.
-func (b *Broker) history(limit int) []HistItem {
-	f, err := os.Open(b.cfg.AuditLog)
-	if err != nil {
-		return nil
+// addItem adds one line of the audit log to the history: a new event, or the outcome of an open request.
+func (v *auditView) addItem(l auditLine, agent string) {
+	if l.ID == "" {
+		return
 	}
-	defer f.Close()
-	var items []*HistItem
-	byID := map[string]*HistItem{}
-	approvedBy := map[string]string{} // kind + refs -> "HH:MM approval: reason", the newest approval of that set
-	icons := map[string]string{}      // one lookup per repository, not per line
-	for line := range auditLines(f) {
-		var l auditLine
-		if json.Unmarshal(line, &l) != nil || l.ID == "" {
-			continue
+	r := &Request{RequestIn: RequestIn{Kind: l.Kind, Refs: l.Refs, Reason: l.Reason}, Caller: l.Caller}
+	if d, err := time.ParseDuration(l.TTL); err == nil {
+		r.TTL = d
+	}
+	base := HistItem{ID: l.ID, Time: l.Time, Agent: agent, Folder: shortHome(l.Cwd), Project: l.Proj, root: l.Root}
+	switch l.Event {
+	case "asked", "granted":
+		if l.Kind == KindEnroll {
+			return
 		}
-		r := &Request{RequestIn: RequestIn{Kind: l.Kind, Refs: l.Refs, Reason: l.Reason}, Caller: l.Caller}
-		if d, err := time.ParseDuration(l.TTL); err == nil {
-			r.TTL = d
+		it := base
+		it.Reason, it.Runs = splitReason(l.Reason)
+		it.Type, it.Status, it.Title, it.Command = "request", "pending", pageTitle(r), agentCommand(l.Caller)
+		if l.Kind == KindSSH && r.TTL > 0 {
+			it.TTL = human(r.TTL)
 		}
-		base := HistItem{ID: l.ID, Time: l.Time, Agent: describe(l.Caller).Agent, Folder: shortHome(l.Cwd), Project: l.Proj}
-		if l.Root != "" {
-			ic, ok := icons[l.Root]
-			if !ok {
-				ic = projectIcons.url(l.Root)
-				icons[l.Root] = ic
-			}
-			base.Icon = ic
-		}
-		switch l.Event {
-		case "asked", "granted":
-			if l.Kind == KindEnroll {
-				continue
-			}
-			it := base
-			it.Reason, it.Runs = splitReason(l.Reason)
-			it.Type, it.Status, it.Title, it.Command = "request", "pending", pageTitle(r), agentCommand(l.Caller)
-			if l.Kind == KindSSH && r.TTL > 0 {
-				it.TTL = human(r.TTL)
-			}
-			if l.Event == "granted" {
-				it.Type, it.Status, it.By = "reuse", "reused", "same-again permission"
-				it.Under = approvedBy[refsKey(l.Kind, l.Refs)]
-				if l.By == "standing" {
-					standingItem(&it, l.Detail)
-				}
-			}
-			items = append(items, &it)
-			byID[l.ID] = &it
-		case "approved", "denied", "expired", "error":
-			if l.Event == "error" && l.By == "standing" { // a refused run: the values never reached the script
-				it := base
-				it.Title, it.Command = pageTitle(r), agentCommand(l.Caller)
-				it.Reason, it.Runs = splitReason(l.Reason)
+		if l.Event == "granted" {
+			it.Type, it.Status, it.By = "reuse", "reused", "same-again permission"
+			it.Under = v.approvedBy[refsKey(l.Kind, l.Refs)]
+			if l.By == "standing" {
 				standingItem(&it, l.Detail)
-				items = append(items, &it)
-				continue
 			}
-			if it := byID[l.ID]; it != nil && it.Status == "pending" {
-				it.Status, it.By = l.Event, l.By
-				if l.Event == "error" && strings.Contains(l.Detail, "client went away") {
-					it.Status = "cancelled"
-				}
-				if d, ok := strings.CutPrefix(l.Detail, "loaded for "); ok && l.Kind == KindSSH {
-					it.TTL = d // what the owner picked on the page
-				}
-				if l.Event == "approved" {
-					approvedBy[refsKey(l.Kind, l.Refs)] = l.Time.Local().Format("Mon 15:04") + " approval: " + it.Reason
-				}
-			}
-		case "key-used":
-			if len(l.Refs) == 0 {
-				continue
-			}
+		}
+		v.items = append(v.items, &it)
+		delete(v.pending, l.ID)
+		if it.Status == "pending" {
+			v.pending[l.ID] = &it
+		}
+	case "approved", "denied", "expired", "error":
+		if l.Event == "error" && l.By == "standing" { // a refused run: the values never reached the script
 			it := base
-			it.Type, it.Status, it.Command = "key", "used", keyUseCommand(l.Caller)
-			it.Title = capitalize(friendlyItem(l.Refs[0]))
-			switch {
-			case strings.HasPrefix(l.Refs[0], "1Password: "):
-				it.Title, it.Status, it.Reason, it.Routine = l.Refs[0], "touchid", "approved in 1Password", true
-			case l.By == KeyAutoload:
-				it.Reason, it.Routine = "loaded without approval", true
-			default:
-				it.Under = approvedBy[refsKey(KindSSH, l.Refs)]
-				switch {
-				case it.Under != "":
-				case l.By == KeyApproval:
-					it.Reason = "approved earlier"
-				default: // before 0.22.1 the line didn't say: no approval in the log means autoloaded
-					it.Reason, it.Routine = "loaded without approval", true
-				}
-			}
-			items = append(items, &it)
-		case "notify-settings":
-			it := base
-			it.Type, it.Status, it.Title, it.Reason = "settings", "changed", "Notifications", l.Reason
-			items = append(items, &it)
-		case "vault-changed":
-			it := base
-			it.Type, it.Status, it.Title = "settings", "changed", "Local vault"
-			if len(l.Refs) > 0 {
-				it.Reason = l.Reason + " " + l.Refs[0]
-			}
-			items = append(items, &it)
-		case "unlocked":
-			it := base
-			it.Type, it.Status, it.By, it.Title = "view", "approved", l.By, "Credential details"
-			it.Reason = "unlocked with the passkey " + l.Detail
-			items = append(items, &it)
-		case "routed":
-			it := base
-			it.Command = agentCommand(l.Caller)
+			it.Title, it.Command = pageTitle(r), agentCommand(l.Caller)
 			it.Reason, it.Runs = splitReason(l.Reason)
-			switch l.By {
-			case Route1Password:
-				it.Type, it.Status, it.Title = "1password", "touchid", pageTitle(r)
-			case Route1PasswordFailed:
-				it.Type, it.Status, it.Title = "1password", "failed", pageTitle(r)
-			case RouteOpAway:
-				it.Type, it.Status, it.Title = "op", "failed", strings.SplitN(l.Reason, ":", 2)[0]
-				it.Reason = "not run: nobody at the Mac for Touch ID (use op read, op run or op item get --fields)"
-			case RouteOpPassthrough:
-				it.Type, it.Status, it.Title = "op", "passed", strings.SplitN(l.Reason, ":", 2)[0]
-				if len(l.Refs) > 0 {
-					it.Title += " · " + pageTitle(r)
-				}
-			default:
-				continue
+			standingItem(&it, l.Detail)
+			v.items = append(v.items, &it)
+			return
+		}
+		if it := v.pending[l.ID]; it != nil {
+			delete(v.pending, l.ID)
+			it.Status, it.By = l.Event, l.By
+			if l.Event == "error" && strings.Contains(l.Detail, "client went away") {
+				it.Status = "cancelled"
 			}
-			if it.Title == "" {
-				it.Title = "1Password"
+			if d, ok := strings.CutPrefix(l.Detail, "loaded for "); ok && l.Kind == KindSSH {
+				it.TTL = d // what the owner picked on the page
 			}
-			items = append(items, &it)
+			if l.Event == "approved" {
+				v.approvedBy[refsKey(l.Kind, l.Refs)] = l.Time.Local().Format("Mon 15:04") + " approval: " + it.Reason
+			}
 		}
+	case "key-used":
+		if len(l.Refs) == 0 {
+			return
+		}
+		it := base
+		it.Type, it.Status, it.Command = "key", "used", keyUseCommand(l.Caller)
+		it.Title = capitalize(friendlyItem(l.Refs[0]))
+		switch {
+		case strings.HasPrefix(l.Refs[0], "1Password: "):
+			it.Title, it.Status, it.Reason, it.Routine = l.Refs[0], "touchid", "approved in 1Password", true
+		case l.By == KeyAutoload:
+			it.Reason, it.Routine = "loaded without approval", true
+		default:
+			it.Under = v.approvedBy[refsKey(KindSSH, l.Refs)]
+			switch {
+			case it.Under != "":
+			case l.By == KeyApproval:
+				it.Reason = "approved earlier"
+			default: // before 0.22.1 the line didn't say: no approval in the log means autoloaded
+				it.Reason, it.Routine = "loaded without approval", true
+			}
+		}
+		v.items = append(v.items, &it)
+	case "notify-settings":
+		it := base
+		it.Type, it.Status, it.Title, it.Reason = "settings", "changed", "Notifications", l.Reason
+		v.items = append(v.items, &it)
+	case "vault-changed":
+		it := base
+		it.Type, it.Status, it.Title = "settings", "changed", "Local vault"
+		if len(l.Refs) > 0 {
+			it.Reason = l.Reason + " " + l.Refs[0]
+		}
+		v.items = append(v.items, &it)
+	case "unlocked":
+		it := base
+		it.Type, it.Status, it.By, it.Title = "view", "approved", l.By, "Credential details"
+		it.Reason = "unlocked with the passkey " + l.Detail
+		v.items = append(v.items, &it)
+	case "routed":
+		it := base
+		it.Command = agentCommand(l.Caller)
+		it.Reason, it.Runs = splitReason(l.Reason)
+		switch l.By {
+		case Route1Password:
+			it.Type, it.Status, it.Title = "1password", "touchid", pageTitle(r)
+		case Route1PasswordFailed:
+			it.Type, it.Status, it.Title = "1password", "failed", pageTitle(r)
+		case RouteOpAway:
+			it.Type, it.Status, it.Title = "op", "failed", strings.SplitN(l.Reason, ":", 2)[0]
+			it.Reason = "not run: nobody at the Mac for Touch ID (use op read, op run or op item get --fields)"
+		case RouteOpPassthrough:
+			it.Type, it.Status, it.Title = "op", "passed", strings.SplitN(l.Reason, ":", 2)[0]
+			if len(l.Refs) > 0 {
+				it.Title += " · " + pageTitle(r)
+			}
+		default:
+			return
+		}
+		if it.Title == "" {
+			it.Title = "1Password"
+		}
+		v.items = append(v.items, &it)
 	}
-	// limit counts what the owner looks for; routine key uses in between come along (they are hidden by default)
-	var out []HistItem
-	for i, n := len(items)-1, 0; i >= 0 && n < limit; i-- {
-		it := *items[i]
-		if !it.Routine {
-			n++
-		}
-		if it.Status == "pending" && b.get(it.ID) == nil {
-			it.Status = "expired" // pending in the log but no longer open (e.g. opgate restarted)
-		}
-		out = append(out, it)
-	}
-	return out
 }
 
 var typeLabels = map[string]string{"request": "Request", "reuse": "Reuse", "key": "Key use", "1password": "1Password", "op": "op command", "view": "Unlock", "settings": "Settings"}
@@ -292,15 +262,19 @@ type histPage struct {
 // statusGroups: outcome filters that cover several statuses
 var statusGroups = map[string][]string{"noprompt": {"reused", "used"}, "failed": {"failed", "error"}}
 
-func (q histQuery) match(it HistItem) bool {
+func (q histQuery) match(it *HistItem) bool {
 	if q.Type != "" && it.Type != q.Type {
 		return false
 	}
 	if q.Status != "" && it.Status != q.Status && !slices.Contains(statusGroups[q.Status], it.Status) {
 		return false
 	}
-	text := searchText(it)
-	for _, w := range strings.Fields(strings.ToLower(q.Q)) {
+	words := strings.Fields(strings.ToLower(q.Q))
+	if len(words) == 0 {
+		return true
+	}
+	text := searchText(*it)
+	for _, w := range words {
 		if !strings.Contains(text, w) {
 			return false
 		}
@@ -311,10 +285,30 @@ func (q histQuery) match(it HistItem) bool {
 // historyPage searches the whole audit log. Open requests are left out (Needs attention shows them); routine key
 // uses only when asked for or searched.
 func (b *Broker) historyPage(q histQuery) histPage {
+	p := b.searchHistory(q)
+	for i := range p.Items {
+		p.Items[i].Icon = projectIcons.url(p.Items[i].root)
+	}
+	return p
+}
+
+// searchHistory is historyPage without the icons, which may have to be read and rendered: not under the lock.
+func (b *Broker) searchHistory(q histQuery) histPage {
 	var p histPage
-	var all []HistItem
-	for _, it := range b.history(1 << 30) {
-		if it.Status == "pending" || !q.match(it) {
+	var all []*HistItem
+	b.auditLog.mu.Lock()
+	defer b.auditLog.mu.Unlock()
+	b.auditLog.refresh(b.cfg.AuditLog)
+	for _, it := range slices.Backward(b.auditLog.items) {
+		if it.Status == "pending" {
+			if b.get(it.ID) != nil {
+				continue
+			}
+			closed := *it // pending in the log but no longer open (e.g. opgate restarted)
+			closed.Status = "expired"
+			it = &closed
+		}
+		if !q.match(it) {
 			continue
 		}
 		if it.Routine && !q.Routine && strings.TrimSpace(q.Q) == "" {
@@ -330,7 +324,9 @@ func (b *Broker) historyPage(q histQuery) histPage {
 	p.Pages = max(1, (p.Total+histPageSize-1)/histPageSize)
 	p.Page = min(max(q.Page, 1), p.Pages)
 	from := (p.Page - 1) * histPageSize
-	p.Items = all[from:min(from+histPageSize, p.Total)]
+	for _, it := range all[from:min(from+histPageSize, p.Total)] {
+		p.Items = append(p.Items, *it)
+	}
 	switch {
 	case p.Total == 0:
 		p.Label = "No events"

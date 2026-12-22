@@ -696,7 +696,7 @@ func TestStandingRunsInHistory(t *testing.T) {
 	}
 	os.Remove(script)
 	tick(e, "2026-12-03 07:45")
-	st, attn := e.b.scanAudit(time.Now(), nil)
+	st, attn := e.b.auditFacts(time.Now(), nil)
 	if st.Reused != 0 || st.Failed != 3 {
 		t.Errorf("scheduled runs counted as %d reuses and %d failures, want 0 and 3", st.Reused, st.Failed)
 	}

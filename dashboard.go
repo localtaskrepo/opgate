@@ -560,34 +560,10 @@ func (b *Broker) credsSection(d *dashData, now time.Time) {
 	}
 }
 
-// auditFacts are the numbers of the last 30 days and the failures of the last 7 from the audit log, cached while
-// the log, the dismissals and the minute stay the same (the page polls).
+// auditFacts are the numbers of the last 30 days and the problems of the last 7 from the audit log.
 func (b *Broker) auditFacts(now time.Time, dismissed map[string]time.Time) (statsView, []attnItem) {
-	key := now.Truncate(time.Minute).String()
-	if st, err := os.Stat(b.cfg.AuditLog); err == nil {
-		key += fmt.Sprint(st.Size(), st.ModTime().UnixNano())
-	}
-	raw, _ := json.Marshal(dismissed)
-	key += string(raw)
-	b.cacheMu.Lock()
-	defer b.cacheMu.Unlock()
-	if b.factsKey == key {
-		return b.factsStats, slices.Clone(b.factsAttn)
-	}
-	st, attn := b.scanAudit(now, dismissed)
-	b.factsKey, b.factsStats, b.factsAttn = key, st, attn
-	return st, slices.Clone(attn)
-}
-
-// scanAudit reads the audit log once: the numbers of the last 30 days and the problems of the last 7.
-func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (statsView, []attnItem) {
 	var st statsView
 	var attn []attnItem
-	f, err := os.Open(b.cfg.AuditLog)
-	if err != nil {
-		return st, nil
-	}
-	defer f.Close()
 	type failure struct {
 		n                      int
 		last                   time.Time
@@ -612,22 +588,17 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 		fl.last, fl.text, fl.raw = at, f.text, f.raw
 	}
 	notifyN, notifyLast := 0, time.Time{}
-	for line := range auditLines(f) {
-		var l auditLine
-		if json.Unmarshal(line, &l) != nil || now.Sub(l.Time) > statsWindow || l.Kind == KindEnroll {
+	for _, l := range b.auditLog.readFacts(b.cfg.AuditLog) {
+		if now.Sub(l.Time) > statsWindow {
 			continue
 		}
 		recent := now.Sub(l.Time) <= attentionWindow
 		uses := false
 		agent := func() *agentRow {
-			name := describe(l.Caller).Agent
-			if name == "" {
-				name = "Terminal or other"
+			if agents[l.Agent] == nil {
+				agents[l.Agent] = &agentRow{Name: l.Agent}
 			}
-			if agents[name] == nil {
-				agents[name] = &agentRow{Name: name}
-			}
-			return agents[name]
+			return agents[l.Agent]
 		}
 		event := l.Event
 		if l.By == "standing" { // a scheduled run (standing.go): no request, nobody approved it, not a reuse
@@ -637,7 +608,7 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 			} else {
 				st.Failed++
 				if recent {
-					head, text := scheduledFailure(l.Event == "error", what)
+					head, text := scheduledFailure(l.ScheduledRefused, what)
 					addFailure("standing:"+head+rule, l.Time, failure{title: rule, head: head, text: text, raw: what,
 						rawFrom: "Message from the run"})
 				}
@@ -679,20 +650,17 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 				uses = true
 			}
 		case "error":
-			if strings.Contains(l.Detail, "client went away") {
+			if l.ClientWentAway {
 				st.Cancelled++
 				continue
 			}
 			st.Failed++
 			if recent {
-				title, head := "a request", "Approved, but nothing was delivered: "
-				if len(l.Refs) > 0 && (l.Kind == KindSecrets || l.Kind == KindSSH || l.Kind == KindRestore || l.Kind == KindStore) {
-					title = pageTitle(&Request{RequestIn: RequestIn{Kind: l.Kind, Refs: l.Refs}})
-				}
+				head := "Approved, but nothing was delivered: "
 				if l.Kind == KindStore {
 					head = "Approved, but not saved: "
 				}
-				addFailure(title, l.Time, failure{title: title, head: head, text: explainError(l.Detail), raw: l.Detail})
+				addFailure(l.Title, l.Time, failure{title: l.Title, head: head, text: explainError(l.Detail), raw: l.Detail})
 			}
 		case "notify-failed":
 			if recent {
@@ -701,16 +669,7 @@ func (b *Broker) scanAudit(now time.Time, dismissed map[string]time.Time) (stats
 			}
 		}
 		if uses {
-			seen := map[string]bool{}
-			for _, ref := range l.Refs {
-				name := capitalize(friendlyItem(normalizeRef(ref)))
-				if strings.EqualFold(name, "opgate") {
-					name = "opgate control item"
-				}
-				if strings.HasPrefix(ref, "1Password: ") || seen[name] {
-					continue
-				}
-				seen[name] = true
+			for _, name := range l.Names {
 				if top[name] == nil {
 					top[name] = &countItem{Name: name}
 				}
