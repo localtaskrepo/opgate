@@ -246,8 +246,8 @@ type pushAction struct {
 	Post  string `json:"post,omitempty"`
 }
 
-// notifyRouter is the Notifier the service uses. asked remembers which devices got a request's push, so its
-// outcome reaches the same ones.
+// notifyRouter is the Notifier the service uses. asked holds the open requests' notices, so an outcome
+// reaches the devices that got the request.
 type notifyRouter struct {
 	prefs *notifyPrefs
 	push  pushSender
@@ -255,11 +255,18 @@ type notifyRouter struct {
 	now   func() time.Time
 
 	mu    sync.Mutex
-	asked map[string][]string
+	asked map[string]*askNotice
+}
+
+// askNotice is the notice of one open request. A push can still be on its way when the owner decides, so each
+// device gets the outcome after its own push: from Done if that arrived already, else when it does (askArrived).
+type askNotice struct {
+	got     []string                   // devices that got it before the decision
+	outcome func(devs ...string) error // sends the outcome; set by Done
 }
 
 func newNotifyRouter(base string, blobs blobStore, push pushSender) *notifyRouter {
-	return &notifyRouter{prefs: &notifyPrefs{blobs: blobs}, push: push, base: base, now: time.Now, asked: map[string][]string{}}
+	return &notifyRouter{prefs: &notifyPrefs{blobs: blobs}, push: push, base: base, now: time.Now, asked: map[string]*askNotice{}}
 }
 
 // Push text limits: a whole message must stay under maxPushPayload once encoded.
@@ -287,8 +294,9 @@ func marshalPush(m pushMsg) []byte {
 }
 
 // fanout sends one message per device (build returns false to skip one). It returns the devices that got it and
-// an error only when none of the devices it sent to did.
-func (n *notifyRouter) fanout(devs []pushDevice, build func(d pushDevice) (pushMsg, pushOpts, bool)) ([]string, error) {
+// an error only when none of the devices it sent to did. arrived (if set) is called for each device that got it,
+// without waiting for the others.
+func (n *notifyRouter) fanout(devs []pushDevice, build func(d pushDevice) (pushMsg, pushOpts, bool), arrived func(dev string)) ([]string, error) {
 	type res struct {
 		id  string
 		err error
@@ -312,6 +320,8 @@ func (n *notifyRouter) fanout(devs []pushDevice, build func(d pushDevice) (pushM
 			n.prefs.record(d.ID, err, n.now())
 			if err != nil {
 				err = fmt.Errorf("%s: %w", d.Name, err)
+			} else if arrived != nil {
+				arrived(d.ID)
 			}
 			out <- res{d.ID, err}
 		}(d)
@@ -368,15 +378,24 @@ func (n *notifyRouter) Ask(r *Request, url string) error {
 			{ID: "deny", Title: "Deny", Post: "/r/" + r.ID + "/deny"}}
 	}
 	ttl := max(time.Until(r.Expires), time.Minute)
+	an := &askNotice{}
+	n.mu.Lock()
+	n.asked[r.ID] = an
+	n.mu.Unlock()
+	select {
+	case <-r.done: // decided already: Done may have run before the entry was there, and nobody needs the notice
+		n.mu.Lock()
+		delete(n.asked, r.ID)
+		n.mu.Unlock()
+		return nil
+	default: // Done comes after r.done closes, so it finds the entry
+	}
 	got, werr := n.fanout(s.active(), func(d pushDevice) (pushMsg, pushOpts, bool) {
 		lv := d.level("ask")
 		mm := m
 		mm.Silent = lv == lvSilent
 		return mm, pushOpts{TTL: ttl, Urgency: "high"}, lv != lvOff
-	})
-	n.mu.Lock()
-	n.asked[r.ID] = got
-	n.mu.Unlock()
+	}, func(dev string) { n.askArrived(r, an, dev) })
 	switch {
 	case len(got) > 0:
 		return nil
@@ -388,18 +407,48 @@ func (n *notifyRouter) Ask(r *Request, url string) error {
 	return errors.New("no device gets approval requests (opgate's Notifications page)")
 }
 
-func (n *notifyRouter) Done(r *Request, res Result) error {
+// askArrived notes that dev got the request's notice, or sends it the outcome if the request is decided by now (in
+// the background: the asking agent doesn't wait for it).
+func (n *notifyRouter) askArrived(r *Request, an *askNotice, dev string) {
 	n.mu.Lock()
-	got, ok := n.asked[r.ID]
-	delete(n.asked, r.ID)
+	outcome := an.outcome
+	if outcome == nil {
+		an.got = append(an.got, dev)
+	}
 	n.mu.Unlock()
-	if !ok {
+	if outcome == nil {
+		return
+	}
+	go func() {
+		if err := outcome(dev); err != nil {
+			log.Printf("push: outcome of request %s: %v", r.ID, err)
+		}
+	}()
+}
+
+// Done sends the outcome to the devices that got the request's notice; one whose push is still on its way gets it
+// right after that (askArrived).
+func (n *notifyRouter) Done(r *Request, res Result) error {
+	outcome := func(devs ...string) error { return n.sendOutcome(r, res, devs) }
+	n.mu.Lock()
+	an := n.asked[r.ID]
+	if an == nil {
+		n.mu.Unlock()
 		return nil
 	}
+	delete(n.asked, r.ID)
+	an.outcome = outcome
+	got := an.got
+	n.mu.Unlock()
+	return outcome(got...)
+}
+
+// sendOutcome replaces or clears the request's notice on the given devices.
+func (n *notifyRouter) sendOutcome(r *Request, res Result, ids []string) error {
 	s, _ := n.prefs.get()
 	var devs []pushDevice
 	for _, d := range s.active() {
-		if slices.Contains(got, d.ID) {
+		if slices.Contains(ids, d.ID) {
 			devs = append(devs, d)
 		}
 	}
@@ -413,7 +462,7 @@ func (n *notifyRouter) Done(r *Request, res Result) error {
 		}
 		return pushMsg{Kind: "info", Title: title, Body: short(reasonOnly(r.Reason), 600), Icon: icon, Tag: tag,
 			URL: n.base + "/#history", Silent: lv == lvSilent}, pushOpts{TTL: time.Hour, Urgency: "low"}, true
-	})
+	}, nil)
 	return werr
 }
 
@@ -438,7 +487,7 @@ func (n *notifyRouter) Used(a Activity, url string) error {
 			urg = "low"
 		}
 		return mm, pushOpts{TTL: time.Hour, Urgency: urg, Topic: pushTopic(a.Tag)}, true
-	})
+	}, nil)
 	return err
 }
 
@@ -455,7 +504,7 @@ func (n *notifyRouter) Revoked(a Activity) error {
 		}
 		return pushMsg{Kind: "info", Title: title, Body: revokedBody(a),
 			Icon: icon, Tag: a.Tag, Silent: lv == lvSilent}, pushOpts{TTL: time.Hour, Urgency: "low", Topic: pushTopic(a.Tag)}, true
-	})
+	}, nil)
 	return err
 }
 
@@ -486,7 +535,7 @@ func (n *notifyRouter) Test(id string) error {
 			_, err := n.fanout([]pushDevice{d}, func(d pushDevice) (pushMsg, pushOpts, bool) {
 				return pushMsg{Kind: "test", Title: "opgate notifications work", Body: "This is " + d.Name + ". Tap to open the settings.",
 					Tag: "opgate-test", URL: n.base + "/settings"}, pushOpts{TTL: 5 * time.Minute, Urgency: "high"}, true
-			})
+			}, nil)
 			return err
 		}
 	}

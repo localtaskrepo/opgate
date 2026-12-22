@@ -20,7 +20,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -227,13 +229,17 @@ type sentPush struct {
 type fakePusher struct {
 	mu   sync.Mutex
 	sent []sentPush
-	errs map[string]error // device ID -> error
+	errs map[string]error         // device ID -> error
+	hold map[string]chan struct{} // "device ID/kind" -> Send waits until it is closed
 }
 
 func (f *fakePusher) PublicKey() (string, error) { return "BKEY", nil }
 func (f *fakePusher) Send(_ context.Context, d pushDevice, payload []byte, o pushOpts) error {
 	var m pushMsg
 	json.Unmarshal(payload, &m)
+	if c := f.hold[d.ID+"/"+m.Kind]; c != nil {
+		<-c
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.errs[d.ID]; err != nil {
@@ -355,6 +361,83 @@ func TestRouterLevels(t *testing.T) {
 		if !s.msg.Silent { // phone: silent by choice; mac: silent by default
 			t.Errorf("%s alerted on a key use", s.dev)
 		}
+	}
+}
+
+// kinds lists the pushes sent since the last call as "device/kind", in order.
+func (f *fakePusher) kinds() string {
+	var out []string
+	for _, s := range f.take() {
+		out = append(out, s.dev+"/"+s.msg.Kind)
+	}
+	return strings.Join(out, " ")
+}
+
+// The owner decides on the phone while the push to a slow Mac is still on its way: both notices get their outcome,
+// and neither the decision nor the asking agent waits for the Mac's.
+func TestRouterDecidedWhileAsking(t *testing.T) {
+	for status, kind := range map[string]string{"approved": "clear", "denied": "info"} {
+		t.Run(status, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newRouterEnv(t, "phone", "mac")
+				e.r.prefs.update(func(s *notifySettings) error {
+					s.Devices[1].Levels = map[string]string{"outcome": lvSilent}
+					return nil
+				})
+				macAsk, macOutcome := make(chan struct{}), make(chan struct{})
+				e.push.hold = map[string]chan struct{}{"mac/ask": macAsk, "mac/" + kind: macOutcome}
+				r := testRequest()
+				var asked, decided atomic.Bool
+				go func() {
+					if err := e.r.Ask(r, "u"); err != nil {
+						t.Errorf("Ask: %v", err)
+					}
+					asked.Store(true)
+				}()
+				synctest.Wait()
+				if s := e.push.kinds(); s != "phone/ask" {
+					t.Errorf("before the decision: %q", s)
+				}
+				go func() {
+					if err := e.r.Done(r, Result{Status: status}); err != nil {
+						t.Errorf("Done: %v", err)
+					}
+					decided.Store(true)
+				}()
+				synctest.Wait()
+				if s := e.push.kinds(); s != "phone/"+kind || !decided.Load() {
+					t.Errorf("decided while the Mac's push is on its way: %q, Done returned %v", s, decided.Load())
+				}
+				close(macAsk)
+				synctest.Wait()
+				if s := e.push.kinds(); s != "mac/ask" || !asked.Load() {
+					t.Errorf("the Mac's push arrived: %q, Ask returned %v", s, asked.Load())
+				}
+				close(macOutcome)
+				synctest.Wait()
+				if s := e.push.kinds(); s != "mac/"+kind {
+					t.Errorf("the Mac's outcome: %q", s)
+				}
+				if len(e.r.asked) != 0 {
+					t.Errorf("entries left: %v", e.r.asked)
+				}
+			})
+		})
+	}
+}
+
+// A request decided before its push goes out isn't announced any more, and leaves no entry.
+func TestRouterDecidedBeforeAsking(t *testing.T) {
+	e := newRouterEnv(t, "phone")
+	r := testRequest()
+	r.done = make(chan struct{})
+	close(r.done)
+	e.r.Done(r, Result{Status: "denied"})
+	if err := e.r.Ask(r, "u"); err != nil {
+		t.Errorf("Ask: %v", err)
+	}
+	if s := e.push.kinds(); s != "" || len(e.r.asked) != 0 {
+		t.Errorf("sent %q, entries left %v", s, e.r.asked)
 	}
 }
 
