@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"path/filepath"
+	"slices"
+)
+
+// A scheduled job (started by launchd) has no agent or terminal session a "same again" grant could be tied to, so by
+// default each of its runs asks. The control item's optional field "same-again", which only the owner can edit, lists
+// the scripts that get the choice anyway: one absolute path per line, # comments. Their grant is tied to the script
+// (path, content, subcommand), the folder and the references alone, so any process of the user that runs the same
+// script there gets the values while it lasts (SECURITY.md).
+
+// sameAgainList is what a read of the field gave.
+type sameAgainList struct {
+	scripts []string
+	errs    []error // lines left out
+}
+
+func parseSameAgain(raw string) *sameAgainList {
+	l := &sameAgainList{}
+	for _, s := range fieldLines(raw) {
+		if !filepath.IsAbs(s) || filepath.Clean(s) != s {
+			l.errs = append(l.errs, fmt.Errorf("%q is not an absolute, clean path", s))
+			continue
+		}
+		l.scripts = append(l.scripts, s)
+	}
+	return l
+}
+
+// sameAgain reads the list from the control item, cached like the standing rules. A missing field or a failed read
+// means no scripts; a read that ran out of time isn't cached.
+func (b *Broker) sameAgain() *sameAgainList {
+	b.saMu.Lock()
+	defer b.saMu.Unlock()
+	if b.saCache != nil && b.now().Before(b.saUntil) {
+		return b.saCache
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
+	defer cancel()
+	raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/same-again")
+	if err != nil && ctx.Err() != nil {
+		return &sameAgainList{}
+	}
+	l := &sameAgainList{}
+	if err == nil {
+		l = parseSameAgain(raw)
+	}
+	for _, e := range l.errs {
+		log.Printf("same-again: %v", e)
+	}
+	b.saCache, b.saUntil = l, b.now().Add(b.stCacheFor)
+	return l
+}
+
+// forgetSameAgain makes the next look at the list read the control item again (`opgate reload`).
+func (b *Broker) forgetSameAgain() {
+	b.saMu.Lock()
+	b.saCache = nil
+	b.saMu.Unlock()
+}
+
+// jobIdent is what a grant is tied to for a caller without a session (identify gave none): the script that called
+// opgate and its folder when the owner listed that script, else "" (no "same again"). The list is looked at for every
+// request, so a script taken off it no longer gets a grant that is still running.
+func (b *Broker) jobIdent(ps []proc) string {
+	s := callerScript(ps)
+	if s.id == "" || s.unreadable || ps[1].Cwd == "" || !slices.Contains(b.sameAgain().scripts, filepath.Clean(s.file)) {
+		return ""
+	}
+	return s.id + "|cwd:" + ps[1].Cwd + "|job"
+}
+
+// sameAgainStatus lists the scripts and the lines left out for `opgate status`.
+func (b *Broker) sameAgainStatus() []string {
+	l := b.sameAgain()
+	out := slices.Clone(l.scripts)
+	for _, e := range l.errs {
+		out = append(out, "left out: "+e.Error())
+	}
+	return out
+}

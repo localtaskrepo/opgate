@@ -128,35 +128,12 @@ func identify(ps []proc) (Asker, string) {
 	case len(ps) == 1:
 		a.Command = ps[0].Args
 	}
-	// the script that called opgate: the nearest interpreter between opgate and the agent running a real file
 	end := len(ps)
 	if agentIdx > 0 {
 		end = agentIdx
 	}
-	scriptID := ""
-	for i := 1; i < end && scriptID == ""; i++ {
-		p := ps[i]
-		if !isInterpreter(p.Exe) {
-			continue
-		}
-		s, sub := scriptArg(p.Args)
-		if s == "" {
-			continue
-		}
-		if !filepath.IsAbs(s) {
-			s = filepath.Join(p.Cwd, s)
-		}
-		body, err := os.ReadFile(s)
-		if err != nil {
-			if a.Script == "" {
-				a.Script = path.Base(s) // shown, but not trusted: the grant falls back to the full command
-			}
-			continue
-		}
-		h := sha256.Sum256(body)
-		a.Script = path.Base(s)
-		scriptID = "script:" + s + "#" + hex.EncodeToString(h[:8]) + "|sub:" + sub
-	}
+	script := callerScript(ps[:end])
+	a.Script = script.name
 	// identity of a grant: the script file (path and content) and its subcommand or the full command, the folder,
 	// and the agent session; "" (no "same again") when the session isn't known
 	var session string
@@ -169,7 +146,7 @@ func identify(ps []proc) (Asker, string) {
 	if session == "" {
 		return a, ""
 	}
-	id := scriptID
+	id := script.id
 	if id == "" && len(ps) > 1 {
 		h := sha256.Sum256([]byte(ps[1].Args))
 		id = "cmd:" + hex.EncodeToString(h[:12])
@@ -178,6 +155,45 @@ func identify(ps []proc) (Asker, string) {
 		id += "|cwd:" + ps[1].Cwd
 	}
 	return a, id + "|" + session
+}
+
+// script is the script that called opgate.
+type script struct {
+	name       string // base name, for showing
+	file       string // its path; "" when no script could be read
+	id         string // its identity for a grant: path, content and subcommand; "" when no script could be read
+	unreadable bool   // a nearer script couldn't be read
+}
+
+// callerScript is the script of the nearest interpreter above the asking process (ps[0]) running a file that can be
+// read. Without one, only name is set, to an unreadable script's (shown, but not trusted: the grant falls back to the
+// full command).
+func callerScript(ps []proc) script {
+	var out script
+	for _, p := range ps[min(1, len(ps)):] {
+		if !isInterpreter(p.Exe) {
+			continue
+		}
+		s, sub := scriptArg(p.Args)
+		if s == "" {
+			continue
+		}
+		if !filepath.IsAbs(s) {
+			s = filepath.Join(p.Cwd, s)
+		}
+		body, err := os.ReadFile(s)
+		if err != nil {
+			out.unreadable = true
+			if out.name == "" {
+				out.name = path.Base(s)
+			}
+			continue
+		}
+		h := sha256.Sum256(body)
+		out.name, out.file, out.id = path.Base(s), s, "script:"+s+"#"+hex.EncodeToString(h[:8])+"|sub:"+sub
+		return out
+	}
+	return out
 }
 
 // terminalSession is the session a grant without an agent is tied to: a terminal's (a tab's login, a tmux pane, a VS

@@ -91,6 +91,7 @@ func (b *Broker) handleClient(c net.Conn) {
 		b.autoload(ctx)
 		cancel()
 		b.forgetStanding()
+		b.forgetSameAgain()
 		in.Kind = "status"
 	}
 	if in.Kind == "status" {
@@ -101,6 +102,9 @@ func (b *Broker) handleClient(c net.Conn) {
 		st := map[string]any{"pending": pend, "keys": b.keys.Keys(), "proxies": b.proxyStatus(), "version": version}
 		if rules := b.standingStatus(); len(rules) > 0 {
 			st["standing"] = rules
+		}
+		if scripts := b.sameAgainStatus(); len(scripts) > 0 {
+			st["same-again"] = scripts
 		}
 		if err := secretBoxWaiting(); err != nil {
 			st["keychain"] = err.Error()
@@ -512,7 +516,7 @@ func (b *Broker) autoload(ctx context.Context) {
 		}
 		return
 	}
-	for _, ref := range autoloadRefs(raw) {
+	for _, ref := range fieldLines(raw) {
 		b.mu.Lock()
 		revoked := b.revokedRefs[ref]
 		b.mu.Unlock()
@@ -536,8 +540,8 @@ func (b *Broker) autoload(ctx context.Context) {
 	}
 }
 
-// autoloadRefs splits the autoload field: one reference per line (item titles may contain spaces).
-func autoloadRefs(raw string) []string {
+// fieldLines splits a control item's field with one entry per line (item titles and paths may contain spaces).
+func fieldLines(raw string) []string {
 	var out []string
 	for _, l := range strings.Split(raw, "\n") {
 		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
@@ -622,12 +626,12 @@ func serveUntil(errc <-chan error, sig <-chan os.Signal) error {
 
 // durationOptions is the switch on the page: secrets "Once / 15 min / 30 min / 1 h" (15 min preselected), ssh keys
 // "15 min / 1 h / 4 h" plus the agent's own duration if it is none of these (the agent's choice preselected).
-// No switch for secrets whose caller has no known session: they can only be approved once.
+// No switch for secrets whose caller has no known session and isn't a listed script (jobIdent): approved once only.
 func durationOptions(r *Request) []durOpt {
 	var out []durOpt
 	switch r.Kind {
 	case KindSecrets:
-		if r.ident == "" { // a caller whose session isn't known gets no "same again"
+		if r.ident == "" {
 			return nil
 		}
 		for _, d := range grantChoices {

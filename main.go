@@ -37,7 +37,7 @@ const usage = `opgate: phone-approved 1Password access for agents
   opgate guide                                  how agents should use opgate (print this into your context)
   opgate status                                 pending requests, loaded keys and standing rules
   opgate creds [show ID|unused|validate]        the credential map: status, expiry, last use (no values)
-  opgate reload                                 load the autoload keys again (after editing the control item)
+  opgate reload                                 read the control item again (after editing it): autoload keys, rules, scripts
   opgate enroll [--name NAME]                   register a passkey (prints the entry for 1Password)
   opgate bootstrap REF                          store the service account token (owner, at the Mac)
   opgate handover                               get the keychain store from the running opgate after the owner's

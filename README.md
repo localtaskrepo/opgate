@@ -17,6 +17,13 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
 - **Approving.** The owner gets a push with what, why and who asked (the asking process chain, read from the
   kernel), opens the approval page and approves with a passkey, once or as "same again" for 15 minutes to an hour
   (the same references from the same script or command, folder and agent or terminal session). Deny needs no passkey.
+- **"Same again" for scheduled jobs.** A job launchd starts has neither session, so each of its runs asks, unless the
+  owner lists the script that calls opgate in the control item's `same-again` field. Its approval page then offers the same
+  choice, and the grant covers the same references from the same script (path and content), subcommand and folder,
+  whichever process runs it (what that gives up: [SECURITY.md](SECURITY.md)). The script is the nearest one above the
+  `opgate` or `op` call: when a script replaces itself with the call (`exec op run …`), it is the one that started
+  it. A first argument that is a flag makes all the arguments part of the subcommand, so a job started with a commit
+  ID there asks again for each commit. Agents and terminals keep their own sessions, also for a listed script.
 - **The `op` wrapper.** `~/.local/opgate/bin/op` routes `op read`, `op run`, `op document get` and
   `op item get … --fields … --reveal` through opgate and passes every other command unchanged to
   `/opt/homebrew/bin/op` (`op item create` and `op item edit` need Touch ID at the Mac).
@@ -128,9 +135,9 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
     works. A service account's access can't be changed later: to add writing, create a new one, run `opgate bootstrap`
     with its token, then delete the old one. Save the token (`ops_…`) in an item of a vault the service account
     can't read, for example a field `credential` in your private vault.
-  - The control item in the agents' vault (default `op://Agents/opgate`), with two text fields and an optional
-    third. Only the owner can edit it: it decides which passkeys may approve, which ssh keys load without approval
-    and which scripts read secrets without asking.
+  - The control item in the agents' vault (default `op://Agents/opgate`), with two text fields and two optional
+    ones. Only the owner can edit it: it decides which passkeys may approve, which ssh keys load without approval,
+    which scripts read secrets without asking and which may get "same again" without a session.
     - `passkeys`: a JSON list, one element per `opgate enroll` (install step 6). Start with `[]`.
     - `autoload`: one `op://` reference to an ssh key per line, `#` comments; may be empty. For example
       `op://Agents/git signing key/private key`.
@@ -141,6 +148,9 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
       The name gives the output's file name (letters and digits, `-` for the rest). A rule that doesn't check out is
       left out and listed by `opgate status`; read again within 10 minutes of an edit, or at once with
       `opgate reload`.
+    - `same-again` (optional): the scripts whose scheduled runs may get "same again", one absolute path per line
+      (no `..`, no spaces), `#` comments. For example `/Users/me/ops/deploy.sh`. `opgate status` lists them and the lines left out;
+      read again like `standing`. A script taken off the list asks again, also while its grant runs.
 - For approvals away from the Mac: an HTTPS name for the approval page and a reverse proxy for it (below). Without
   one, the page is only on `http://localhost:8742`.
 

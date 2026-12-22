@@ -52,7 +52,7 @@ type Request struct {
 	Caller    []string `json:"caller"` // command lines of the asking process and its parents (for showing)
 	Asker     Asker    `json:"-"`      // who asked, from the kernel's facts (identify)
 	Warning   string   `json:"-"`      // told to the client with the pending message
-	ident     string   // what a "same again" grant is tied to (identify); "": none, the caller's session is unknown
+	ident     string   // what a "same again" grant is tied to (identify, jobIdent); "": none, the caller's session is unknown
 	value     string   // store: the secret, until the request is decided; never shown or logged
 	procs     []proc
 	host      *hostLimit // ssh with Host: its keys from known_hosts, looked up before the owner is asked
@@ -175,7 +175,10 @@ type Broker struct {
 	stRuns       sync.WaitGroup
 	stActive     map[string]*standingRun // rule name -> its run in progress, guarded by mu (Revoke stops it)
 	stVersion    map[string]string       // rule name -> the version of its last run, guarded by mu (Revoke pauses it)
-	views        map[string]time.Time    // view token (cookie) -> until
+	saMu         sync.Mutex              // the scripts that get "same again" without a session (sameagain.go)
+	saCache      *sameAgainList          // nil: read the field again
+	saUntil      time.Time
+	views        map[string]time.Time // view token (cookie) -> until
 
 	dismissMu sync.Mutex // dismissed.json
 	signMu    sync.Mutex // signcounts.json (passkey.go)
@@ -315,7 +318,8 @@ func (b *Broker) checkRefs(in RequestIn) error {
 }
 
 // grantKey identifies "the same thing again": same kind and refs, the same script file (path and content) or the
-// same full command, in the same folder, from the same agent session (identify).
+// same full command, in the same folder, from the same agent or terminal session (identify), or without a session from
+// a script the owner listed (jobIdent).
 func grantKey(r *Request) string {
 	refs := slices.Clone(r.Refs)
 	slices.Sort(refs)
@@ -382,6 +386,9 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 		r.value = value
 	}
 	r.Asker, r.ident = identify(ps)
+	if r.ident == "" && in.Kind == KindSecrets {
+		r.ident = b.jobIdent(ps)
+	}
 	r.Challenge = challengeFor(r)
 	if in.Kind == KindEnroll { // another local process that sees the ID (opgate status) must not register its own key
 		r.enrollKey = randomID(16)

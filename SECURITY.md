@@ -17,8 +17,9 @@ with that.
 Agents run as the same user and can edit any file opgate reads, so what decides access lives where they can't write:
 
 - **The control item** in 1Password (`OPGATE_CONTROL_ITEM`), editable only by the owner: `passkeys` (which passkeys
-  may approve), `autoload` (which ssh keys load without approval) and `standing` (which scripts opgate runs on a
-  schedule with which references). opgate never writes to it (next point).
+  may approve), `autoload` (which ssh keys load without approval), `standing` (which scripts opgate runs on a
+  schedule with which references) and `same-again` (which scripts may get "same again" without a session). opgate
+  never writes to it (next point).
 - **What the service account may do**: with read access only, 1Password itself keeps opgate from changing anything.
   `opgate store` needs write access, and 1Password has no right to create only: that token could also change and
   delete items in the vault, the control item included. That opgate only creates items, each after a passkey approval,
@@ -90,8 +91,16 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   content hash) and subcommand, or the same full command, in the same folder and agent session. Without an agent, the
   session is the terminal's (a tab's login, a tmux pane, an ssh connection): the kernel session with a controlling
   terminal, its leader in the process chain and not started by launchd. A caller without one (an app or helper running
-  jobs without a terminal, a failed or cut-short process walk) gets no reuse and no "same again" choice on the page.
-  Each reuse updates a notice.
+  jobs without a terminal, a failed or cut-short process walk) gets no reuse and no "same again" choice on the page,
+  unless the owner listed its script (next point). Each reuse updates a notice.
+- **"Same again" without a session**, for the scripts in the control item's `same-again` (scheduled jobs): nothing ties
+  that grant to the job that asked. While it lasts (at most 1 h), any process of the user without an agent or terminal
+  session, an agent's detached one included, can run the same script with the same subcommand in the same folder, and
+  that run gets the values. The hash covers that script only, not the files and programs it runs, nor its
+  environment, its interpreter's options or further arguments; agents can write or choose those. List only scripts
+  you accept that for, and prefer ones that run nothing from folders agents write.
+  Each reuse is in the audit log and updates the notice, Revoke ends the grant, and a script taken off the list gets no
+  more reuse (within 10 min, or at once with `opgate reload`).
 - **Passkey counters**: opgate keeps each passkey's highest signature counter (`signcounts.json` beside the socket)
   and logs a warning when a hardware key's goes back, a sign of a cloned key. Synced passkeys always report 0. Agents can
   edit that file, so it is a hint, not a check.
