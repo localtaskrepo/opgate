@@ -240,7 +240,9 @@ At the Mac, signed in as the user opgate runs for:
    its keychain item.
 6. **Enroll the phone, once:** `opgate enroll --name <phone>`, open the printed link on the phone, create the
    passkey, and add the printed JSON object as an element of the control item's `passkeys` list
-   (`[{…}]`, or `[{…}, {…}]` for a second device).
+   (`[{…}]`). A passkey synced by a password manager (1Password, iCloud Keychain) needs this one enrollment only: it
+   works on every device it syncs to. A passkey that stays on one device needs an enrollment and an element per
+   device (`[{…}, {…}]`).
 7. **Turn on notifications:** on the phone open the approval page and install it as an app (Android, Chrome:
    ⋮ > Install app; opgate is tested with Chrome. On an iPhone, web push needs the page added from Safari with
    Share > Add to Home Screen, iOS 16.4 or later). Open Notifications, unlock with the passkey and turn
@@ -256,6 +258,34 @@ At the Mac, signed in as the user opgate runs for:
 
 Without the signing identity, `install.sh` signs ad hoc. Then every build is a new app to macOS: you answer the
 keychain prompt again (or run `opgate bootstrap` again) and switch Local Network off and on for opgate.
+
+## Lost phone
+
+First lock or erase the phone with Apple's or Google's tools, and remove it from the VPN if it reaches the approval
+page through one: reading open requests, Deny and Revoke need no passkey. Then it depends on where the passkey is.
+
+**Synced by a password manager:** the passkey isn't lost. Approve from another device it syncs to, on the page at
+`OPGATE_PUBLIC_URL`.
+
+1. Shut the phone out of the password manager's account. In 1Password, on 1Password.com: regenerate the Secret Key,
+   then deauthorize the phone ([1Password's steps](https://support.1password.com/lost-device/)).
+2. If someone may be able to unlock the password manager on the phone, replace the passkey too, as below. opgate
+   can't tell which device used a synced passkey, and step 1 may not delete the copy on the phone. Removing the
+   entry blocks that passkey on all your devices.
+3. On the approval page, open Notifications, unlock and remove the phone.
+
+**Only on the phone:** replace the passkey.
+
+1. In 1Password, delete the phone's element from the control item's `passkeys` list. opgate refuses that passkey
+   within a minute; `opgate reload` doesn't speed this up. A page the phone unlocked before stays unlocked for up to
+   10 minutes.
+2. On the Mac, run `opgate enroll --name <device>`, open the printed link on the new device, create the passkey and
+   add the printed object to the list (install step 6). Until then nothing can be approved, unless the list has
+   another passkey.
+3. On the approval page, open Notifications, unlock with the new passkey, remove the lost phone and turn
+   notifications on for the new one (install step 7).
+
+In both cases, look at the overview: revoke grants and keys you didn't approve.
 
 ## Why it is signed this way
 
