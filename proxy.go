@@ -177,6 +177,8 @@ type proxySession struct {
 	noticed time.Time // the last use notice (at most one a minute)
 	timer   *time.Timer
 	proxy   *httputil.ReverseProxy
+	ctx     context.Context // of every request to an approved host; cancel ends their upstream side
+	cancel  context.CancelFunc
 }
 
 func proxyActivityKey(id string) string { return "proxy|" + id }
@@ -201,6 +203,7 @@ func (b *Broker) startProxy(r *Request, vals map[string]string, ttl time.Duratio
 	}
 	s := &proxySession{b: b, r: r, token: randomID(16), spec: *r.Proxy, values: map[string]string{}, conns: map[net.Conn]struct{}{}, ln: ln, key: key, ca: ca,
 		leaves: map[string]*tls.Certificate{}, started: b.now(), until: b.now().Add(ttl)}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.seed = Activity{Kind: "proxy", Title: pageTitle(r), Ref: strings.Join(r.Refs, ", "), ProxyID: r.ID, Until: s.until}
 	b.ensureActivity(proxyActivityKey(r.ID), s.seed)
 	g := &ProxyGrant{URL: "http://opgate:" + s.token + "@" + ln.Addr().String(), CA: caPEM, Placeholders: map[string]string{}, token: s.token}
@@ -211,15 +214,15 @@ func (b *Broker) startProxy(r *Request, vals map[string]string, ttl time.Duratio
 	h := &b.proxy
 	tr := &http.Transport{DialContext: h.dialer(), TLSClientConfig: &tls.Config{RootCAs: h.roots}, ForceAttemptHTTP2: true,
 		MaxIdleConns: 16, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 15 * time.Second}
-	s.proxy = &httputil.ReverseProxy{Rewrite: s.rewrite, Transport: tr, FlushInterval: -1,
+	s.proxy = &httputil.ReverseProxy{Rewrite: s.rewrite, Transport: tr, FlushInterval: -1, ModifyResponse: wholeClose,
 		ErrorLog: log.New(io.Discard, "", 0)}
 	h.mu.Lock()
 	if h.sessions == nil {
 		h.sessions = map[string]*proxySession{}
 	}
 	h.sessions[s.token] = s
+	s.timer = time.AfterFunc(ttl, func() { b.stopProxy(s.token, "time is up") }) // under h.mu: stopProxy reads it
 	h.mu.Unlock()
-	s.timer = time.AfterFunc(ttl, func() { b.stopProxy(s.token, "time is up") })
 	go s.serve()
 	return g, nil
 }
@@ -243,6 +246,7 @@ func (b *Broker) stopProxy(token, why string) {
 	for c := range conns {
 		c.Close()
 	}
+	s.cancel() // an upgraded connection whose upstream stopped reading doesn't notice that c closed
 	if tr, ok := s.proxy.Transport.(*http.Transport); ok {
 		tr.CloseIdleConnections()
 	}
@@ -448,17 +452,18 @@ func (s *proxySession) handle(c net.Conn) {
 	if port != "443" {
 		target = net.JoinHostPort(target, port)
 	}
+	l := newOneConnListener(tc)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, in *http.Request) {
 			in.URL.Scheme, in.URL.Host = "https", target
-			s.proxy.ServeHTTP(w, in)
+			s.proxy.ServeHTTP(&upgradeWriter{ResponseWriter: w, l: l}, in)
 		}),
+		BaseContext:       func(net.Listener) context.Context { return s.ctx },
 		ReadHeaderTimeout: 30 * time.Second,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
-	l := newOneConnListener(tc)
 	srv.ConnState = func(_ net.Conn, st http.ConnState) {
-		if st == http.StateClosed || st == http.StateHijacked {
+		if st == http.StateClosed { // a hijacked connection (WebSocket) closes l itself: upgradedConn
 			l.Close()
 		}
 	}
@@ -520,6 +525,42 @@ func closeWrite(c net.Conn) {
 	if cw, ok := c.(interface{ CloseWrite() error }); ok {
 		_ = cw.CloseWrite()
 	}
+}
+
+// An upgraded connection (WebSocket) ends as a whole when either side closes: wholeClose and upgradedConn hide
+// CloseWrite from ReverseProxy, which would otherwise pass on a half-close and wait for the other side.
+func wholeClose(res *http.Response) error {
+	if rwc, ok := res.Body.(io.ReadWriteCloser); ok && res.StatusCode == http.StatusSwitchingProtocols {
+		res.Body = struct{ io.ReadWriteCloser }{rwc}
+	}
+	return nil
+}
+
+// upgradeWriter hands ReverseProxy an upgradedConn when it takes over the connection.
+type upgradeWriter struct {
+	http.ResponseWriter
+	l *oneConnListener
+}
+
+func (w *upgradeWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *upgradeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, brw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	return &upgradedConn{Conn: c, l: w.l}, brw, nil
+}
+
+// upgradedConn keeps the listener, and with it handle, open until the connection closes.
+type upgradedConn struct {
+	net.Conn
+	l *oneConnListener
+}
+
+func (c *upgradedConn) Close() error {
+	defer c.l.Close()
+	return c.Conn.Close()
 }
 
 // bufConn reads through the bufio.Reader that read the CONNECT line (it may already hold the TLS ClientHello).

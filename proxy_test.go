@@ -25,8 +25,15 @@ const proxySecret = "sk-real-value-123"
 
 var proxyRef = "op://Agents/Anthropic/credential"
 
-// echoUpstream is a TLS server for api.example.test and example.com that echoes the auth headers it gets.
-func echoUpstream(t *testing.T) (*httptest.Server, *x509.CertPool) {
+// proxyUpstream is the server behind the proxies; upgraded gets its side of each upgraded connection.
+type proxyUpstream struct {
+	*httptest.Server
+	upgraded chan net.Conn
+}
+
+// echoUpstream is a TLS server (HTTP/2 and 1.1) for api.example.test and example.com that echoes the auth headers it
+// gets, in the 101's headers when the request asks for an upgrade.
+func echoUpstream(t *testing.T) (*proxyUpstream, *x509.CertPool) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "upstream"},
 		DNSNames: []string{"api.example.test", "example.com"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
@@ -39,17 +46,33 @@ func echoUpstream(t *testing.T) (*httptest.Server, *x509.CertPool) {
 	cert, _ := x509.ParseCertificate(der)
 	pool := x509.NewCertPool()
 	pool.AddCert(cert)
+	upgraded := make(chan net.Conn, 1)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if up := r.Header.Get("Upgrade"); up != "" {
+			w.Header().Set("Connection", "Upgrade")
+			w.Header().Set("Upgrade", up)
+			w.Header().Set("Got-Key", r.Header.Get("X-Api-Key"))
+			w.Header().Set("Got-Other", r.Header.Get("X-Other"))
+			w.WriteHeader(http.StatusSwitchingProtocols)
+			c, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("upstream hijack: %v", err)
+				return
+			}
+			upgraded <- c
+			return
+		}
 		w.Write([]byte("host=" + r.Host + " x-api-key=" + r.Header.Get("X-Api-Key") + " x-other=" + r.Header.Get("X-Other") + "\n"))
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return srv, pool
+	return &proxyUpstream{srv, upgraded}, pool
 }
 
 // proxyEnvTest is a broker whose proxies reach upstream for every host, with its request socket served.
-func proxyEnvTest(t *testing.T) (*env, string, *httptest.Server, *x509.CertPool) {
+func proxyEnvTest(t *testing.T) (*env, string, *proxyUpstream, *x509.CertPool) {
 	e := newEnv(t)
 	e.store.set(proxyRef, proxySecret)
 	e.b.audit = &Audit{path: filepath.Join(t.TempDir(), "audit.jsonl")}
