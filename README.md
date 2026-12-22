@@ -1,7 +1,7 @@
 # opgate
 
-opgate gives agents on a Mac (it recognises Claude Code, Codex and Kilo) access to a 1Password vault and to ssh
-keys, but only after the owner approves each request on the phone with a passkey. It runs as a launch agent, holds a
+opgate gives agents on a Mac (it recognises Claude Code, Codex, Kilo and Antigravity) access to a 1Password vault and to
+ssh keys, but only after the owner approves each request on the phone with a passkey. It runs as a launch agent, holds a
 read-only 1Password service account token in the login keychain, and wraps `op` so ordinary commands keep working.
 What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
 

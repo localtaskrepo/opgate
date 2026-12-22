@@ -131,10 +131,10 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   lines, folders, item names) and the history, and can deny requests and revoke grants and keys; only approving and
   the unlocked details need a passkey. Behind a reverse proxy every visitor has the proxy's address. Keep the page
   on localhost, the home network or a VPN, or put authentication in the proxy.
-- **Agents are recognised by name** from the process chain: Claude Code, Codex and Kilo (`identity.go`). Any
-  other agent counts as the owner's own session when it runs under one of the owner's roots, and is offered the
-  1Password agent's ssh keys (1Password's own prompt still applies). Its requests through `opgate read`/`run` and the
-  `op` wrapper are gated as for any caller.
+- **Agents are recognised by name** from the process chain: Claude Code, Codex, Kilo and Antigravity
+  (`identity.go`). Any other agent counts as the owner's own session when it runs under one of the owner's roots,
+  and is offered the 1Password agent's ssh keys (1Password's own prompt still applies). Its requests through
+  `opgate read`/`run` and the `op` wrapper are gated as for any caller.
 - **The 1Password agent's ssh keys need an owner's root** in the process chain (`OPGATE_OWNER_ROOTS`: by default
   Terminal, iTerm, Warp, Ghostty and sshd). A process an agent detaches (double fork, `nohup`, `setsid`,
   `tmux new-session -d`) is reparented to launchd and gets only opgate's keys; so do the owner's own tmux sessions

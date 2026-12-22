@@ -21,6 +21,8 @@ func agentLabel(exe string) string {
 		return "Codex"
 	case base == "kilo" || base == "kilocode":
 		return "Kilo"
+	case base == "antigravity" || base == "agy":
+		return "Antigravity"
 	}
 	return ""
 }

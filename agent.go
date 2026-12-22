@@ -18,8 +18,8 @@ import (
 
 // Agent is the ssh agent behind AgentSocket: opgate's own keys (autoloaded ones and approved ones with a
 // lifetime) first, then the keys of the 1Password agent, so the owner's own sessions work as before. Clients can't
-// add, remove or lock keys; only opgate loads them. Agents (Claude Code, Codex, Kilo, from the kernel's process
-// chain) only get opgate's keys: 1Password sees every client as opgate, so one Touch ID for the owner's own git
+// add, remove or lock keys; only opgate loads them. Agents (Claude Code, Codex, Kilo, Antigravity, from the kernel's
+// process chain) only get opgate's keys: 1Password sees every client as opgate, so one Touch ID for the owner's own git
 // would otherwise let any agent use the owner's keys until 1Password locks.
 type Agent struct {
 	own      agent.Agent // keyring with lifetimes

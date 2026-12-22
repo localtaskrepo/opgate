@@ -84,6 +84,27 @@ func TestAgentsDontGetOwnerKeys(t *testing.T) {
 	}
 }
 
+// Antigravity started from the owner's terminal is an agent: it gets only opgate's keys. The word elsewhere in a path
+// names nobody.
+func TestAntigravityIsAnAgent(t *testing.T) {
+	ag := newAgent("/nonexistent")
+	for exe, want := range map[string]string{
+		"/opt/homebrew/Caskroom/antigravity-cli/1.6.1/antigravity":        "Antigravity",
+		"/Users/me/.local/bin/agy":                                        "Antigravity",
+		"/Applications/Antigravity.app/Contents/MacOS/Electron":           "",
+		"/opt/homebrew/Caskroom/antigravity-cli/1.6.1/antigravity-helper": "",
+		"/Users/me/antigravity/bin/server":                                "",
+	} {
+		if got := agentLabel(exe); got != want {
+			t.Errorf("agentLabel(%q) = %q, want %q", exe, got, want)
+		}
+		chain := []proc{{Exe: "/usr/bin/ssh"}, {Exe: exe}, {Exe: "/bin/zsh"}, {Exe: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"}}
+		if got := sessionAs(ag, chain).fromAgent(); got != (want != "") {
+			t.Errorf("%q under a terminal: fromAgent = %v", exe, got)
+		}
+	}
+}
+
 // Approving ssh-add for an autoloaded key must not give it a lifetime (git signing would stop when it ends).
 func TestAutoloadedKeyKeepsNoLifetime(t *testing.T) {
 	ag := newAgent("/nonexistent")
