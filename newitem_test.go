@@ -246,7 +246,9 @@ func TestCLIStore(t *testing.T) {
 	e, sock, _, _ := proxyEnvTest(t)
 	f := newFakeVault(e)
 	store := func(ref, stdin string) (string, error) {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestCLIStore$")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCLIStore$")
 		cmd.Env = append(os.Environ(), "OPGATE_TEST_STORE_REF="+ref, "OPGATE_SOCKET="+sock, "HOME="+t.TempDir())
 		cmd.Stdin = strings.NewReader(stdin)
 		out, err := cmd.CombinedOutput()

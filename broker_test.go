@@ -71,6 +71,8 @@ type fakeNotify struct {
 	mu    sync.Mutex
 	asked []string
 	done  []string
+
+	hangUp func() // set by env.serve: ends every client's connection, so a test that waits on one goes on
 }
 
 func (n *fakeNotify) Ask(r *Request, url string) error {

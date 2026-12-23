@@ -84,27 +84,8 @@ func proxyEnvTest(t *testing.T) (*env, string, *proxyUpstream, *x509.CertPool) {
 	e.b.proxy.roots = pool
 	sock := filepath.Join(os.TempDir(), "opgate-proxy-"+randomID(4)+".sock") // short: unix socket paths are limited
 	t.Cleanup(func() { os.Remove(sock) })
-	go e.b.serveSocket(sock)
-	for i := 0; i < 100; i++ {
-		if _, err := os.Stat(sock); err == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	e.serve(sock)
 	return e, sock, srv, pool
-}
-
-// approveWhenAsked approves the next pending request without a passkey (the passkey path has its own tests).
-func approveWhenAsked(t *testing.T, b *Broker) {
-	go func() {
-		for i := 0; i < 500; i++ {
-			if p := b.Pending(); len(p) > 0 {
-				b.decide(p[0], Result{Status: "approved", By: "test"})
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}()
 }
 
 func TestProxyRunKeepsValueOutOfCommand(t *testing.T) {

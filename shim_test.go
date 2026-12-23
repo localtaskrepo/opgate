@@ -159,11 +159,8 @@ func phoneService(t *testing.T) (*env, *authenticator, Config) {
 	a := newAuthenticator("approve.example")
 	e.enroll(a)
 	sock := filepath.Join(t.TempDir(), "s.sock")
-	go e.b.serveSocket(sock)
+	e.serve(sock)
 	t.Setenv("OPGATE_SOCKET", sock)
-	for i := 0; i < 50 && !serviceUp(Config{Socket: sock}); i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
 	cfg := defaultConfig()
 	cfg.Socket = sock
 	return e, a, cfg
@@ -188,15 +185,7 @@ func TestModes(t *testing.T) {
 	}
 	// auto, 1Password silent: the phone is asked after the timeout
 	t.Setenv("OPGATE_REAL_OP", fakeOp(t, true))
-	go func() {
-		for i := 0; i < 200; i++ {
-			if p := e.b.Pending(); len(p) == 1 {
-				e.approve(a, p[0], "", 0x05)
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}()
+	whenAsked(t, e.b, func(r *Request) { e.approve(a, r, "", 0x05) })
 	start := time.Now()
 	v, err := resolve(cfg, []string{ref}, "a long enough reason", "", "")
 	if err != nil || v[ref] != "cf-secret" || time.Since(start) < 300*time.Millisecond {
@@ -205,15 +194,7 @@ func TestModes(t *testing.T) {
 	// auto, owner away: the phone at once, 1Password (which would answer) isn't even asked
 	t.Setenv("OPGATE_REAL_OP", fakeOp(t, false))
 	t.Setenv("OPGATE_PRESENCE", "away")
-	go func() {
-		for i := 0; i < 200; i++ {
-			if p := e.b.Pending(); len(p) == 1 {
-				e.approve(a, p[0], "", 0x05)
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}()
+	whenAsked(t, e.b, func(r *Request) { e.approve(a, r, "", 0x05) })
 	if v, err := resolve(cfg, []string{ref}, "a long enough reason", "", ""); err != nil || v[ref] != "cf-secret" {
 		t.Fatalf("auto/away: %v %v", v, err)
 	}
@@ -409,15 +390,7 @@ func TestAwayNote(t *testing.T) {
 		t.Errorf("refused, but told the owner is asked:\n%s", errOut)
 	}
 
-	go func() {
-		for i := 0; i < 200; i++ {
-			if p := e.b.Pending(); len(p) == 1 {
-				e.approve(a, p[0], "", 0x05)
-				return
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}()
+	whenAsked(t, e.b, func(r *Request) { e.approve(a, r, "", 0x05) })
 	errOut, _ = captureStderr(t, func() int {
 		if v, err := resolve(cfg, []string{ref}, "a long enough reason", "", ""); err != nil || v[ref] != "cf-secret" {
 			t.Errorf("away: %v %v", v, err)
