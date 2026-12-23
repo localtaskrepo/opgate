@@ -95,6 +95,8 @@ pre.code { margin: 0; padding: 10px 12px; border-radius: 12px; background: #0809
 .fmt .ln { display: block; padding-left: 2ch; text-indent: -2ch; }
 .fmt .ln:empty { display: none; }
 .fmt .prog { color: #fff; font-weight: 700; }
+/* an option's name stays on one line ("--" alone would read as the end of options); wider than the line, it fills it and goes on */
+.fmt .opt { display: inline-block; max-width: 100%; text-indent: 0; word-break: break-all; }
 .fmt .flag { color: #9a9da5; }
 .fmt .str { color: #e9c46a; }
 .fmt .ref { color: #c4b5fd; }

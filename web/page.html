@@ -65,7 +65,7 @@
         <p class="reason">{{.Reason}}</p>
         {{if .Folder}}<dl class="who"><dt>Folder</dt><dd class="mono">{{.Folder}}</dd></dl>{{end}}
         {{if .Command}}<div class="lbl">{{if .Script}}Runs <span class="mono">{{.Script}}</span>{{else}}The command it ran{{end}}<span class="more"> · tap to expand</span></div>
-        <div class="cmd" id="cmd"><div class="text" data-cmd>{{.Command}}</div></div>{{end}}
+        <div class="cmd" id="cmd"><div class="text" data-cmd>{{shownCmd .Command .Reason}}</div></div>{{end}}
       </section>
     </div>
     <aside class="side">
@@ -75,7 +75,7 @@
           {{if .TTL}}<div class="fact"><div class="k">Asked to load it for</div>{{.TTL}}</div>{{end}}
           {{if .HostKeys}}<div class="fact"><div class="k">Host keys of {{.Host}}</div>
             {{range .HostKeys}}<div class="ref"><span class="field fp">{{.}}</span></div>{{end}}</div>{{end}}
-          {{if .Runs}}<div class="fact"><div class="k">{{if .ProxyHosts}}Gets placeholders{{else}}Gets the secrets{{end}}</div><pre class="code" data-cmd>{{.Runs}}</pre></div>{{end}}
+          {{if .Runs}}<div class="fact"><div class="k">{{if .ProxyHosts}}Gets placeholders{{else}}Gets the secrets{{end}}</div><pre class="code" data-cmd>{{shortPaths .Runs}}</pre></div>{{end}}
           <div class="fact"><div class="k">Expires</div>{{.ExpiresClock}} if nobody decides</div>
           <div class="fact"><div class="k">Process chain (command lines as the processes report them)</div>
             <ol class="chain">{{range .Chain}}<li><code>{{.}}</code></li>{{end}}</ol>

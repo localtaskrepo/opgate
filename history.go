@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -237,14 +236,10 @@ func refsKey(kind string, refs []string) string {
 	return kind + "|" + strings.Join(r, ",")
 }
 
-// reasonArg is an opgate --reason argument (or OPGATE_REASON=) with its value, quoted or not
-var reasonArg = regexp.MustCompile(`(--reason[= ]\s*|OPGATE_REASON=)("(?:[^"\\]|\\.)*"|'[^']*'|\S+)`)
-
 // firstLine is a command's first line for the one-line preview, with " …" when more follows. The reason is shown
-// above it, so its argument becomes "…".
-func firstLine(cmd string) string {
-	l, rest, ok := strings.Cut(cmd, "\n")
-	l = reasonArg.ReplaceAllString(l, "$1…")
+// above it, so it becomes "…" in the command.
+func firstLine(cmd, reason string) string {
+	l, rest, ok := strings.Cut(hideReason(cmd, reason), "\n")
 	if ok && strings.TrimSpace(rest) != "" {
 		return l + " …"
 	}

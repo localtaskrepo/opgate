@@ -35,7 +35,7 @@
       <ol class="uses">
         {{range .A.Uses}}<li>
           <div class="when"><span>{{.Time.Local.Format "15:04:05"}}</span>{{if .Project}}<span class="proj">{{if .Icon}}<img class="picon" src="{{.Icon}}" alt="">{{end}}{{.Project}}</span>{{end}}{{if .Agent}}<span>{{.Agent}}</span>{{end}}{{if .Folder}}<span class="mono">{{.Folder}}</span>{{end}}</div>
-          <div class="cmd"><div class="text" data-cmd>{{.Command}}</div></div>
+          <div class="cmd"><div class="text" data-cmd>{{shortPaths .Command}}</div></div>
           {{if .Context}}<p class="ctx">part of: <code>{{.Context}}</code></p>{{end}}
           <details class="chain-d"><summary>Process chain</summary><ol class="chain">{{range .Chain}}<li><code>{{.}}</code></li>{{end}}</ol></details>
         </li>{{end}}

@@ -1,7 +1,7 @@
 package main
 
 // Notifications are plain text (no colours, no monospace), so they get what the pages' fmtCmd (app.js) gives
-// commands as far as text can: one step per line, short paths, the reason (already in the notification) elided and
+// commands as far as text can: one step per line, short paths, opgate's own reason elided and
 // ssh's connection options left out. Display only: the pages and the audit log keep the whole command.
 
 import (
@@ -14,14 +14,13 @@ import (
 var (
 	// Claude Code's per-session scratch folders: /private/tmp/claude-501/-Users-…-webapp/<uuid>/
 	claudeTmp = regexp.MustCompile(`/(?:private/)?tmp/claude-\d+/[^/\s'"]+/[0-9a-f-]{36}/`)
-	usersDir  = regexp.MustCompile(`/Users/[^/\s'"]+(/|$|["'\s])`)
 	// ssh options that only say how to connect
 	sshNoise = regexp.MustCompile(`\s+-o\s*(?:BatchMode|ConnectTimeout|ConnectionAttempts|ControlMaster|ControlPath|ControlPersist|ServerAlive\w*|LogLevel)=\S+`)
 )
 
-// shortPaths writes Claude Code's scratch folders as "…/" and home folders as "~", like the pages.
+// shortPaths writes Claude Code's scratch folders as "…/" and the owner's home folder as "~".
 func shortPaths(s string) string {
-	return usersDir.ReplaceAllString(claudeTmp.ReplaceAllString(s, "…/"), "~$1")
+	return shortHome(claudeTmp.ReplaceAllString(s, "…/"))
 }
 
 type cmdStep struct{ op, text string } // op: "", "&&", "||" or "|" (";" and newlines just start a step)
@@ -85,7 +84,7 @@ func cmdSteps(cmd string) []cmdStep {
 
 // pushCmd is a command for a notification: at most maxLines lines, each a step.
 func pushCmd(cmd string, maxLines int) string {
-	cmd = reasonArg.ReplaceAllString(shortPaths(cmd), "$1…")
+	cmd = shortPaths(elideReason(cmd, "", func(string) bool { return true }))
 	var lines []string
 	for _, s := range cmdSteps(cmd) {
 		t := s.text

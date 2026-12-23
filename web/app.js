@@ -19,11 +19,8 @@ const req = $('req');
 // ---------- commands: shown as code, one step per line
 // fmtCmd turns a shell command into lines of highlighted parts: each step (after &&, ||, ;, | or a newline) starts a
 // line, the program is bold, flags dim, quoted text and op:// references coloured, heredocs stay as written.
-// opgate's --reason (the page shows it above) becomes "…"; home and Claude Code's scratch folders are shortened.
-// Display only: the full command lines stay in the process chain.
-const shortPath = w => w
-  .replace(/\/(?:private\/)?tmp\/claude-\d+\/[^/\s'"]+\/[0-9a-f-]{36}\//g, '…/')
-  .replace(/\/Users\/[^/\s'"]+(?=\/|$|["'\s])/g, '~');
+// Colours only: the server already wrote opgate's own reason as "…" and shortened paths (display.go, shownCmd), so every
+// word that arrives is shown.
 function shellLex(src) {
   const toks = []; // {k: 'w'|'op'|'nl'|'here'|'cmt', v}
   let i = 0, w = '', q = '', depth = 0, pendingHere = [];
@@ -66,43 +63,42 @@ function shellLex(src) {
 }
 function fmtCmd(src) {
   const frag = document.createDocumentFragment();
-  let line = null, first = true, elide = false;
-  const newLine = () => { line = document.createElement('span'); line.className = 'ln'; frag.appendChild(line); first = true; elide = false; };
+  let line = null, first = true;
+  const newLine = () => { line = document.createElement('span'); line.className = 'ln'; frag.appendChild(line); first = true; };
   newLine();
   const add = (cls, text, title) => {
     if (line.childNodes.length) line.appendChild(document.createTextNode(' '));
     const s = document.createElement('span');
     if (cls) s.className = cls;
-    s.textContent = text;
+    const [name] = /^-[^=\s]*=?/.exec(text) || [''];
+    if (name) s.appendChild(Object.assign(document.createElement('span'), { className: 'opt', textContent: name }));
+    s.append(text.slice(name.length));
     if (title) s.title = title;
     line.appendChild(s);
   };
-  let prog = '';
   for (const t of shellLex(src)) {
-    if (t.k === 'nl') { newLine(); prog = ''; continue; }
+    if (t.k === 'nl') { newLine(); continue; }
     if (t.k === 'here') { newLine(); add('str', t.v); continue; }
     if (t.k === 'cmt') { add('cmt', t.v); continue; }
     if (t.k === 'op') {
       if (t.v === '&') { add('op', t.v); continue; }
-      newLine(); add('op', t.v); prog = ''; continue;
+      newLine(); add('op', t.v); continue;
     }
     const v = t.v;
-    if (elide) { add('elide', '…', 'the reason, shown above'); elide = false; continue; }
-    if (/^(--reason|OPGATE_REASON)=/.test(v)) { add('flag', v.split('=')[0] + '='); line.lastChild.after(Object.assign(document.createElement('span'), { className: 'elide', textContent: '…', title: 'the reason, shown above' })); continue; }
-    if (first && /^[A-Za-z_]\w*=/.test(v)) { add('var', shortPath(v)); continue; }
+    if (v === '…') { add('elide', v); continue; }
+    if (/^(--reason|OPGATE_REASON)=…$/.test(v)) { add('flag', v.slice(0, -1)); line.lastChild.after(Object.assign(document.createElement('span'), { className: 'elide', textContent: '…' })); continue; }
+    if (first && /^[A-Za-z_]\w*=/.test(v)) { add('var', v); continue; }
     if (first) {
       first = false;
-      const base = v.startsWith('/') && !/\s/.test(v) ? v.slice(v.lastIndexOf('/') + 1) : v;
-      prog = base;
-      add('prog', shortPath(base), base !== v ? v : '');
+      const base = /^(~|…)?\//.test(v) && !/\s/.test(v) ? v.slice(v.lastIndexOf('/') + 1) : v;
+      add('prog', base, base !== v ? v : '');
       continue;
     }
-    if (v === '--reason' && /^(opgate|op)$/.test(prog)) { add('flag', v); elide = true; continue; }
-    if (/^\d*(<<?|>>?|>\||&>)/.test(v)) { add('op', shortPath(v)); continue; }
+    if (/^\d*(<<?|>>?|>\||&>)/.test(v)) { add('op', v); continue; }
     if (/op:\/\//.test(v)) { add('ref', v); continue; }
-    if (v.startsWith('-')) { add('flag', shortPath(v)); continue; }
-    if (/^['"$]/.test(v)) { add('str', shortPath(v)); continue; }
-    add('', shortPath(v));
+    if (v.startsWith('-')) { add('flag', v); continue; }
+    if (/^['"$]/.test(v)) { add('str', v); continue; }
+    add('', v);
   }
   return frag;
 }

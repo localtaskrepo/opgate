@@ -20,10 +20,10 @@
     <div class="what">{{.Title}}{{if .TTL}} · {{.TTL}}{{end}}</div>
     {{if .Reason}}<div class="why">{{.Reason}}</div>{{end}}
     {{if .Under}}<div class="under">allowed by the <b>{{.Under}}</b></div>{{end}}
-    {{if or .Agent .Command .Project}}<div class="cmdline">{{if .Project}}<span class="proj">{{if .Icon}}<img class="picon" src="{{.Icon}}" alt="">{{end}}{{.Project}}</span>{{end}}{{if .Agent}}<span>{{.Agent}}</span>{{end}}{{if .Command}}<code>{{firstLine .Command}}</code>{{end}}</div>{{end}}
+    {{if or .Agent .Command .Project}}<div class="cmdline">{{if .Project}}<span class="proj">{{if .Icon}}<img class="picon" src="{{.Icon}}" alt="">{{end}}{{.Project}}</span>{{end}}{{if .Agent}}<span>{{.Agent}}</span>{{end}}{{if .Command}}<code>{{firstLine .Command .Reason}}</code>{{end}}</div>{{end}}
     <div class="full">
-      {{if .Command}}<div><div class="k">Command</div><pre class="code" data-lazy-cmd>{{.Command}}</pre></div>{{end}}
-      {{if .Runs}}<div><div class="k">Gets the secrets</div><pre class="code" data-lazy-cmd>{{.Runs}}</pre></div>{{end}}
+      {{if .Command}}<div><div class="k">Command</div><pre class="code" data-lazy-cmd>{{shownCmd .Command .Reason}}</pre></div>{{end}}
+      {{if .Runs}}<div><div class="k">Gets the secrets</div><pre class="code" data-lazy-cmd>{{shortPaths .Runs}}</pre></div>{{end}}
       {{if .Folder}}<div><div class="k">Folder</div><div class="v mono">{{.Folder}}</div></div>{{end}}
       {{if .By}}<div><div class="k">Decided by</div><div class="v">{{.By}}</div></div>{{end}}
     </div>
