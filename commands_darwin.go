@@ -24,7 +24,7 @@ func platformCommand(cmd string, fs *flag.FlagSet, fresh bool, cwd string) (ok b
 	case "handover":
 		if err = handover(cwd); errors.Is(err, errNoHandover) {
 			fmt.Fprintln(os.Stderr, "opgate:", err)
-			os.Exit(3) // install.sh asks at the Mac instead
+			os.Exit(3) // install.sh asks at the Mac instead, or stops with --phone-only
 		}
 		if err == nil {
 			fmt.Println("opgate: this build has its own keychain item")

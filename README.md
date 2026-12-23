@@ -224,6 +224,11 @@ At the Mac, signed in as the user opgate runs for:
    process without a prompt (`keychain-check --fresh`). If any of that fails (handover denied or expired, prompt
    unanswered, the Mac asleep: -25320), the install stops and the running opgate keeps its keys: restarting would
    leave opgate without its token and no agent could sign.
+
+   For unattended upgrades, `./install.sh --phone-only` asks only on the phone and never opens the keychain prompt at
+   the Mac: when no running opgate can hand over, it stops. When the new build can't get or read its keychain item,
+   the last line on stderr is `not installed: <why>; opgate keeps running the old build` (exit 1), with or without the
+   option; failing tests or a failed build stop the install without that line.
 4. **Answer the prompts:**
    - codesign asks to sign with the key "opgate local signing" (first signing only): enter your login password and
      click **Always Allow**. That lets codesign, and only codesign, use the key without asking from then on.

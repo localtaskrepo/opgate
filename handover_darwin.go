@@ -19,7 +19,7 @@ import (
 )
 
 // errNoHandover: no handover was asked for (opgate not running or before 0.23.0, a build that isn't signed with the
-// local signing identity); install.sh then asks at the Mac instead (keychain-check).
+// local signing identity); install.sh then asks at the Mac instead (keychain-check), or stops with --phone-only.
 var errNoHandover = errors.New("no running opgate can hand over its keychain store")
 
 // handover is the new build's side: nothing to do when it has its own item already.

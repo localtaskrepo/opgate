@@ -4,7 +4,15 @@
 # signing identity (make-signing-cert.sh, once) upgrades keep their permissions; ad-hoc signed (fallback) every build
 # is a new app to macOS: allow the keychain item again (at the Mac, or `opgate bootstrap`) and switch Local Network
 # off and on for opgate. A build that can't read its keychain store yet isn't installed (handover below).
+# --phone-only: for unattended runs, never opens the keychain prompt at the Mac.
 set -euo pipefail
+phone_only=
+for arg in "$@"; do
+  case $arg in
+    --phone-only) phone_only=1 ;;
+    *) echo "unknown option: '$arg' (usage: ./install.sh [--phone-only])" >&2; exit 2 ;;
+  esac
+done
 cd "$(dirname "$0")"
 conf=~/.config/opgate/install.env
 # defaults the script itself needs (the Go defaults are in config.go; OPGATE_ID matches appID there)
@@ -56,7 +64,8 @@ codesign -d -r- ~/.local/bin/opgate.new 2>&1 | grep designated
 # opgate would drop the keys the running build holds (no agent could sign), so the running build stays until the new
 # one has a keychain item of its own: handed over by the running build after the owner's passkey approval on the phone
 # (exit 3: nobody was asked, e.g. no running opgate 0.23.0 or later), else copied after the prompt at the Mac
-# (keychain-check). --fresh reads again from a new process without waiting, as the restarted service will.
+# (keychain-check), or not installed with --phone-only. --fresh reads again from a new process without waiting, as
+# the restarted service will.
 not_installed() {
   rm -f ~/.local/bin/opgate.new
   echo "not installed: $1; opgate keeps running the old build" >&2
@@ -64,7 +73,9 @@ not_installed() {
 }
 rc=0
 ~/.local/bin/opgate.new handover || rc=$?
-if [ "$rc" = 3 ]; then
+if [ "$rc" = 3 ] && [ -n "$phone_only" ]; then
+  not_installed "nobody could be asked on the phone; run ./install.sh at the Mac and answer the keychain prompt for opgate"
+elif [ "$rc" = 3 ]; then
   ~/.local/bin/opgate.new keychain-check || not_installed "run ./install.sh again at the Mac and answer the keychain prompt for opgate"
 elif [ "$rc" != 0 ]; then
   not_installed "the handover wasn't approved; run ./install.sh again and approve it on the phone"

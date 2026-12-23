@@ -8,8 +8,9 @@ phone with a passkey. How it works, install and configuration: [README.md](READM
 - Setup once per clone: Go (version in `go.mod`) and the Xcode Command Line Tools (cgo, `codesign`); macOS only.
 - Check (what CI runs, `.github/workflows/ci.yml`): `go build ./... && go test -count=1 ./... && golangci-lint run`.
   One test: `go test -count=1 -run TestName ./...`.
-- Install or upgrade on the Mac: `./install.sh` (runs the tests, builds, signs, restarts the launch agent). Every new
-  build needs the owner's passkey approval of its handover on the phone, so run it only when the owner asks.
+- Install or upgrade on the Mac: `./install.sh` (runs the tests, builds, signs, restarts the launch agent). Agents
+  don't run it themselves: a merged change is installed by the delivery job (`./install.sh --phone-only`), which asks
+  the owner to approve the new build's handover on the phone with the passkey.
 
 ## Differences from the global standards
 - Commits: commit only when asked. Public repo: the owner reviews every change before it is pushed.
