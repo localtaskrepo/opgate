@@ -106,7 +106,7 @@ func TestOverviewLockedHidesCredentialDetails(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("overview: %d", code)
 	}
-	for _, s := range []string{"Broken token: invalid", "Soon token: expires", "Fine token", "Unlock with passkey", "checked 60 min ago"} {
+	for _, s := range []string{"Broken token: invalid", "Soon token: expires", "Fine token", "Unlock with passkey", `">60 min ago</span>`} {
 		if !strings.Contains(page, s) {
 			t.Errorf("overview lacks %q", s)
 		}
@@ -677,6 +677,25 @@ func TestOverviewStateIgnoresClock(t *testing.T) {
 	check(now)
 	if state(now) == fresh {
 		t.Error("a new check result didn't change the signature")
+	}
+}
+
+// Every age of the credential check carries the check's time, so app.js can go on counting it on an open page.
+func TestOverviewCheckAgeCounts(t *testing.T) {
+	e := overviewEnv(t)
+	now := time.Now()
+	e.b.now = func() time.Time { return now }
+	at := now.Add(-80 * time.Hour) // stale, with an invalid credential: all three places show it
+	writeTestSnapshot(t, e, at)
+	age := fmt.Sprintf(`<span data-ago="%d">3 days ago</span>`, at.UnixMilli())
+	for name, cookies := range map[string][]*http.Cookie{"locked": nil, "unlocked": {e.unlocked()}} {
+		_, page := e.getPage("/", cookies...)
+		for _, want := range []string{"checked " + age + "</span>", "The last check ran " + age + "; it should run daily",
+			"Found by the credential check " + age + ". Unlock"} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s: the page lacks %q", name, want)
+			}
+		}
 	}
 }
 

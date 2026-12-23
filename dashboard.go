@@ -45,6 +45,7 @@ type attnItem struct {
 	Level   string // bad, warn
 	Title   string
 	Text    string // what it means and what to do
+	Tail    string // the rest of Text after the credential check's age, which the page counts on
 	Raw     string // the message as logged (folded on the page)
 	RawFrom string // whose message Raw is; empty: 1Password's
 	When    string
@@ -545,7 +546,7 @@ func (b *Broker) credsSection(d *dashData, now time.Time) {
 	d.HasCreds, d.CredsAt, d.CredsChecked = true, snap.Time, ago(now, snap.Time)
 	if now.Sub(snap.Time) > credsStaleAfter {
 		d.Attention = append(d.Attention, attnItem{Level: "warn", Title: "Credential check not running",
-			Text: "The last check ran " + ago(now, snap.Time) + "; it should run daily at 07:05 (launch agent " + appID + "-creds)."})
+			Text: "The last check ran", Tail: "; it should run daily at 07:05 (launch agent " + appID + "-creds)."})
 	}
 	counts := map[string]int{}
 	for _, c := range snap.Credentials {
@@ -563,7 +564,7 @@ func (b *Broker) credsSection(d *dashData, now time.Time) {
 		switch c.Status {
 		case "expired", "invalid":
 			d.Attention = append(d.Attention, attnItem{Level: "bad", Title: c.Title + ": " + c.Status, Link: "#cred-" + c.ID,
-				Text: "Found by the credential check " + ago(now, snap.Time) + ". Unlock the details for what the check said and how to rotate it."})
+				Text: "Found by the credential check", Tail: ". Unlock the details for what the check said and how to rotate it."})
 		case "expiring":
 			d.Attention = append(d.Attention, attnItem{Level: "warn", Title: c.Title + ": expires " + row.In, Link: "#cred-" + c.ID,
 				When: row.ExpiresDay, Text: "Rotate or renew it before then; the details say how."})

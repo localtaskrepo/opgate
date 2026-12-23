@@ -15,6 +15,7 @@
       <dt>ID</dt><dd><code>{{.ID}}</code></dd>
     </dl>{{end}}
   </li>{{end}}
+{{define "checkage"}}<span data-ago="{{.CredsAt.UnixMilli}}">{{.CredsChecked}}</span>{{end}}
 {{define "events"}}{{range .Items}}<li class="ev" data-id="{{.ID}}">
     <div class="row1"><span class="t">{{.Time.Local.Format "Mon 2 Jan 15:04"}} · {{typeLabel .}}</span><span class="pill p-{{.Status}}">{{statusLabel .}}</span></div>
     <div class="what">{{.Title}}{{if .TTL}} · {{.TTL}}{{end}}</div>
@@ -60,7 +61,7 @@
   <ol class="attn">{{range .Attention}}<li class="{{.Level}}">
     {{if .Link}}<a href="{{.Link}}">{{end}}
       <div class="ttl">{{.Title}}</div>
-      {{if .Text}}<div class="txt">{{.Text}}</div>{{end}}
+      {{if .Text}}<div class="txt">{{.Text}}{{if .Tail}} {{template "checkage" $}}{{.Tail}}{{end}}</div>{{end}}
       {{if .When}}<div class="when">{{.When}}</div>{{end}}
     {{if .Link}}</a>{{end}}
     {{if .Raw}}<details class="raw"><summary>{{or .RawFrom "Message from 1Password"}}</summary><code>{{.Raw}}</code></details>{{end}}
@@ -134,7 +135,7 @@
 
   <section class="panel" data-tab="creds" role="tabpanel" hidden>
   {{if .HasCreds}}
-  <div class="counts">{{range .CredCounts}}<span class="c c-{{.Key}}"><b>{{.N}}</b> {{.Name}}</span>{{end}}<span class="c">checked {{.CredsChecked}}</span></div>
+  <div class="counts">{{range .CredCounts}}<span class="c c-{{.Key}}"><b>{{.N}}</b> {{.Name}}</span>{{end}}<span class="c">checked {{template "checkage" .}}</span></div>
   <div class="lockbar" id="lockbar">
     {{if .Unlocked}}<span>Details unlocked until {{.UnlockedUntil}}</span><button type="button" class="minibtn" id="lock">Lock</button>
     {{else}}<span>Where each one is stored, who uses it and how to rotate it</span><button type="button" class="minibtn ok unlock" aria-label="Unlock with passkey: credential details">Unlock with passkey</button>{{end}}

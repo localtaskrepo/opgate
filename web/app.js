@@ -468,7 +468,7 @@ document.querySelectorAll('.restore').forEach(btn => btn.addEventListener('click
   }
 }));
 
-// overview: dismiss past failures, revoke from the list, live countdowns, filter, and reload when something changes
+// overview: dismiss past failures, revoke from the list, live countdowns and check age, filter, and reload when something changes
 const ovBusy = { on: false };
 document.querySelectorAll('.dismiss').forEach(btn => btn.addEventListener('click', async () => {
   btn.disabled = true;
@@ -517,6 +517,16 @@ const tickLeft = () => document.querySelectorAll('.left[data-until]').forEach(el
   else { el.textContent = 'ended'; el.classList.add('ended'); }
 });
 if (document.querySelector('.left[data-until]')) { tickLeft(); setInterval(tickLeft, 15000); }
+// the age of the credential check, in the words of ago in dashboard.go
+const fmtAgo = at => {
+  const min = Math.floor((Date.now() - at) / 60000);
+  if (min < 2) return 'just now';
+  if (min < 120) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  return h < 48 ? `${h} h ago` : `${Math.floor(h / 24)} days ago`;
+};
+const tickAgo = () => document.querySelectorAll('[data-ago]').forEach(el => { el.textContent = fmtAgo(Number(el.dataset.ago)); });
+if (document.querySelector('[data-ago]')) { tickAgo(); setInterval(tickAgo, 15000); }
 const cq = $('cq');
 if (cq) {
   const rows = [...document.querySelectorAll('#allcreds > li')];
