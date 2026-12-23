@@ -20,7 +20,7 @@ const req = $('req');
 // fmtCmd turns a shell command into lines of highlighted parts: each step (after &&, ||, ;, | or a newline) starts a
 // line, the program is bold, flags dim, quoted text and op:// references coloured, heredocs stay as written.
 // Colours only: the server already wrote opgate's own reason as "…" and shortened paths (display.go, shownCmd), so every
-// word that arrives is shown.
+// word that arrives is shown; only a program's absolute path moves to its tooltip (~/… and …/… stay).
 function shellLex(src) {
   const toks = []; // {k: 'w'|'op'|'nl'|'here'|'cmt', v}
   let i = 0, w = '', q = '', depth = 0, pendingHere = [];
@@ -90,7 +90,7 @@ function fmtCmd(src) {
     if (first && /^[A-Za-z_]\w*=/.test(v)) { add('var', v); continue; }
     if (first) {
       first = false;
-      const base = /^(~|…)?\//.test(v) && !/\s/.test(v) ? v.slice(v.lastIndexOf('/') + 1) : v;
+      const base = v.startsWith('/') && !/\s/.test(v) ? v.slice(v.lastIndexOf('/') + 1) : v;
       add('prog', base, base !== v ? v : '');
       continue;
     }
