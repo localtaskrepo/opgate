@@ -92,7 +92,7 @@ func (a *Agent) AddKey(pem, ref string, ttl time.Duration, host *hostLimit) erro
 // (a.mu held).
 func (a *Agent) liveLocked(fp string) []*keyMeta {
 	now := time.Now()
-	return a.keepLocked(fp, func(m *keyMeta) bool { return m.Until.IsZero() || now.Before(m.Until) })
+	return a.keepLocked(fp, func(m *keyMeta) bool { return m.Until.IsZero() || timeLeft(now, m.Until) > 0 })
 }
 
 // keepLocked drops the key's approvals that keep refuses and unloads the key when none is left (a.mu held).

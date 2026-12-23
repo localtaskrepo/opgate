@@ -32,7 +32,7 @@ func (b *Broker) stop() {
 	for _, r := range b.Pending() {
 		res := Result{Status: "error", Error: restartedDetail}
 		if r.Kind != KindHandover { // the build that stopped this one may have replaced the asking one: install.sh again
-			res.Again = r.Expires.Sub(b.now())
+			res.Again = timeLeft(b.now(), r.Expires)
 		}
 		go b.decide(r, res)
 	}

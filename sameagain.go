@@ -37,7 +37,7 @@ func parseSameAgain(raw string) *sameAgainList {
 func (b *Broker) sameAgain() *sameAgainList {
 	b.saMu.Lock()
 	defer b.saMu.Unlock()
-	if b.saCache != nil && b.now().Before(b.saUntil) {
+	if b.saCache != nil && timeLeft(b.now(), b.saUntil) > 0 {
 		return b.saCache
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)

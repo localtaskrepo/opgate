@@ -120,7 +120,7 @@ func (b *Broker) BeginUnlock(ctx context.Context) (string, *protocol.CredentialA
 	b.mu.Lock()
 	open := 0
 	for _, u := range b.unlocks {
-		if b.now().Before(u.until) {
+		if timeLeft(b.now(), u.until) > 0 {
 			open++
 		}
 	}
@@ -143,7 +143,7 @@ func (b *Broker) BeginUnlock(ctx context.Context) (string, *protocol.CredentialA
 		b.unlocks = map[string]pendingUnlock{}
 	}
 	for id, u := range b.unlocks {
-		if now.After(u.until) {
+		if timeLeft(now, u.until) <= 0 {
 			delete(b.unlocks, id)
 		}
 	}
@@ -162,7 +162,7 @@ func (b *Broker) FinishUnlock(ctx context.Context, id string, req *http.Request)
 	u, ok := b.unlocks[id]
 	delete(b.unlocks, id)
 	b.mu.Unlock()
-	if !ok || now.After(u.until) {
+	if !ok || timeLeft(now, u.until) <= 0 {
 		return "", errors.New("no unlock started, or it expired")
 	}
 	by, err := b.checkAssertion(ctx, *u.session, req)
@@ -175,7 +175,7 @@ func (b *Broker) FinishUnlock(ctx context.Context, id string, req *http.Request)
 		b.views = map[string]time.Time{}
 	}
 	for t, until := range b.views {
-		if now.After(until) {
+		if timeLeft(now, until) <= 0 {
 			delete(b.views, t)
 		}
 	}
@@ -195,7 +195,7 @@ func (b *Broker) unlockedUntil(req *http.Request) time.Time {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	until := b.views[c.Value]
-	if !b.now().Before(until) {
+	if timeLeft(b.now(), until) <= 0 {
 		return time.Time{}
 	}
 	return until
@@ -238,7 +238,7 @@ func clock(now, t time.Time) string {
 }
 
 func left(now, until time.Time) string {
-	d := until.Sub(now).Round(time.Minute)
+	d := timeLeft(now, until).Round(time.Minute)
 	if d < time.Minute {
 		return "until " + until.Local().Format("15:04")
 	}
@@ -485,7 +485,7 @@ func (b *Broker) activeNow(now time.Time) []activeItem {
 	b.mu.Lock()
 	var grants []grant
 	for _, g := range b.grants {
-		if now.Before(g.Until) {
+		if timeLeft(now, g.Until) > 0 {
 			grants = append(grants, *g)
 		}
 	}

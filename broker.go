@@ -63,7 +63,7 @@ type Request struct {
 	Challenge []byte     `json:"-"`
 
 	mu        sync.Mutex
-	timer     *time.Timer
+	stopEnd   func() // of the wait for Expires
 	session   *webauthn.SessionData
 	done      chan struct{}
 	result    Result
@@ -431,12 +431,12 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 	}
 	if in.Kind != KindEnroll {
 		for k, g := range b.grants { // forget expired grants
-			if !now.Before(g.Until) {
+			if timeLeft(now, g.Until) <= 0 {
 				delete(b.grants, k)
 			}
 		}
-		if g, ok := b.grants[grantKey(r)]; ok && r.ident != "" && now.Before(g.Until) {
-			left := g.Until.Sub(now)
+		if g, ok := b.grants[grantKey(r)]; ok && r.ident != "" { // still running: the ended ones are gone
+			left := timeLeft(now, g.Until)
 			b.mu.Unlock()
 			b.finish(r, Result{Status: "approved", By: "grant", Grant: left}) // Grant: how long a proxy may stay open
 			r.mu.Lock()
@@ -467,7 +467,7 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 
 	b.audit.Log(r, "asked", "", "")
 	b.mu.Lock()
-	r.timer = time.AfterFunc(time.Until(r.Expires), func() { b.decide(r, Result{Status: "expired", Error: "no decision in time"}) })
+	r.stopEnd = b.atEnd(r.Expires, func() { b.expire(r) })
 	b.mu.Unlock()
 	b.changes.publish()
 	if err := b.notify.Ask(r, b.URL(r)); err != nil {
@@ -500,10 +500,18 @@ func (b *Broker) get(id string) *Request {
 	return b.pending[id]
 }
 
-// decide ends a pending request once; approved requests get their secrets here.
-// decide ends a pending request once (false if it was already decided). The audit log gets what really happened:
+func (b *Broker) expire(r *Request) bool {
+	return b.decide(r, Result{Status: "expired", Error: "no decision in time"})
+}
+
+// decide ends a pending request once (false if it was already decided, or approved too late); approved requests get
+// their secrets here. The audit log gets what really happened:
 // an approval whose secrets or key couldn't be delivered is logged as an error, and only then is no grant made.
 func (b *Broker) decide(r *Request, res Result) bool {
+	if res.Status == "approved" && timeLeft(b.now(), r.Expires) <= 0 { // the Mac just woke: atEnd hasn't run yet
+		b.expire(r)
+		return false
+	}
 	b.mu.Lock()
 	if _, ok := b.pending[r.ID]; !ok {
 		b.mu.Unlock()
@@ -512,8 +520,8 @@ func (b *Broker) decide(r *Request, res Result) bool {
 	delete(b.pending, r.ID)
 	b.busy++
 	defer b.working(-1)
-	if r.timer != nil {
-		r.timer.Stop()
+	if r.stopEnd != nil {
+		r.stopEnd()
 	}
 	b.mu.Unlock()
 	b.finish(r, res)
@@ -734,9 +742,9 @@ func (b *Broker) requestRestore(ref string) (*Request, error) {
 	b.pending[r.ID] = r
 	b.mu.Unlock()
 	b.audit.Log(r, "asked", "page", "")
-	t := time.AfterFunc(time.Until(r.Expires), func() { b.decide(r, Result{Status: "expired", Error: "no decision in time"}) })
+	stop := b.atEnd(r.Expires, func() { b.expire(r) })
 	b.mu.Lock()
-	r.timer = t
+	r.stopEnd = stop
 	b.mu.Unlock()
 	return r, nil
 }

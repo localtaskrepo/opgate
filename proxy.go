@@ -175,7 +175,7 @@ type proxySession struct {
 	until   time.Time
 	seed    Activity  // the session's activity (overview, uses, Revoke)
 	noticed time.Time // the last use notice (at most one a minute)
-	timer   *time.Timer
+	stopEnd func()    // of the wait for until
 	proxy   *httputil.ReverseProxy
 	ctx     context.Context // of every request to an approved host; cancel ends their upstream side
 	cancel  context.CancelFunc
@@ -221,7 +221,7 @@ func (b *Broker) startProxy(r *Request, vals map[string]string, ttl time.Duratio
 		h.sessions = map[string]*proxySession{}
 	}
 	h.sessions[s.token] = s
-	s.timer = time.AfterFunc(ttl, func() { b.stopProxy(s.token, "time is up") }) // under h.mu: stopProxy reads it
+	s.stopEnd = b.atEnd(s.until, func() { b.stopProxy(s.token, "time is up") }) // under h.mu: stopProxy reads it
 	h.mu.Unlock()
 	go s.serve()
 	return g, nil
@@ -237,7 +237,7 @@ func (b *Broker) stopProxy(token, why string) {
 	if s == nil {
 		return
 	}
-	s.timer.Stop()
+	s.stopEnd()
 	s.ln.Close()
 	s.mu.Lock()
 	conns := s.conns
@@ -252,6 +252,15 @@ func (b *Broker) stopProxy(token, why string) {
 	}
 	b.audit.Log(s.r, "proxy-closed", "", why+", open "+b.now().Sub(s.started).Round(time.Second).String())
 	b.changes.publish()
+}
+
+// over closes the session if its end has passed: just after the Mac woke, atEnd may not have done it yet.
+func (s *proxySession) over() bool {
+	if timeLeft(s.b.now(), s.until) > 0 {
+		return false
+	}
+	s.b.stopProxy(s.token, "time is up")
+	return true
 }
 
 // stopProxyID closes the session of request id (Revoke on the phone; the activity has the request ID, not the token).
@@ -394,6 +403,9 @@ func (s *proxySession) serve() {
 // handle answers one CONNECT: the approved hosts through the TLS-terminating proxy, everything else as a plain tunnel.
 func (s *proxySession) handle(c net.Conn) {
 	defer c.Close()
+	if s.over() {
+		return
+	}
 	s.mu.Lock()
 	if s.conns == nil { // closed meanwhile
 		s.mu.Unlock()
@@ -455,6 +467,9 @@ func (s *proxySession) handle(c net.Conn) {
 	l := newOneConnListener(tc)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, in *http.Request) {
+			if s.over() {
+				return
+			}
 			in.URL.Scheme, in.URL.Host = "https", target
 			s.proxy.ServeHTTP(&upgradeWriter{ResponseWriter: w, l: l}, in)
 		}),

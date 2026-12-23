@@ -243,7 +243,7 @@ func (b *Broker) readControlField(ctx context.Context, field string) (raw string
 func (b *Broker) standingRules(ctx context.Context) ([]standingRule, []error) {
 	b.stMu.Lock()
 	defer b.stMu.Unlock()
-	if b.stRead && b.now().Before(b.stUntil) {
+	if b.stRead && timeLeft(b.now(), b.stUntil) > 0 {
 		if b.stFailed != nil {
 			return nil, []error{b.stFailed}
 		}

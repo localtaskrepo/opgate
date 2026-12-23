@@ -43,7 +43,7 @@ type StoredPasskey struct {
 func (b *Broker) passkeys(ctx context.Context) ([]StoredPasskey, error) {
 	b.pkMu.Lock()
 	defer b.pkMu.Unlock()
-	if b.pkCache != nil && b.now().Before(b.pkUntil) {
+	if b.pkCache != nil && timeLeft(b.now(), b.pkUntil) > 0 {
 		return b.pkCache, nil
 	}
 	keys, err := b.readPasskeys(ctx)

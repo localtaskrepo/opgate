@@ -84,6 +84,10 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   already: 4 h for `a` and 15 min for `b` sign on both, then on `a` only. `opgate status` and the overview list each
   one; the key is unloaded when the last one ends. A use counts for the approval that fits the connection (its host,
   or none on an unbound one), and of several such for the one that ends last.
+- **Ends count while the Mac sleeps.** A key approval, "same again", a proxied command's session, an open request and
+  the overview's unlock end at the time shown, also when the Mac slept in between (what is still open closes within
+  10 s of waking). Setting the clock back doesn't extend them: each also ends once the Mac was awake for the approved
+  time.
 - **Standing rules** (the control item's `standing` field): the owner approves once that opgate itself runs one
   script on a schedule with named secrets, for example a job that runs while the owner sleeps. At the rule's time (or
   up to 2 h later, when the Mac was asleep; an hourly rule runs its latest missed hour once) the service checks the file against the rule's SHA-256 and passes the
