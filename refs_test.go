@@ -72,6 +72,39 @@ func TestRefUnsupported(t *testing.T) {
 	}
 }
 
+// Only an item that is there without the field gives noField: a missing vault or item, a name that matches several, or
+// a listing that fails says nothing about the field.
+func TestMissingFieldIsNoField(t *testing.T) {
+	for ref, want := range map[string]bool{
+		"op://Agents/Cloudflare DNS token/standing": true,
+		"op://Agents/Backup bucket (S3)/standing":   true,
+		"op://Agents/Backup bucket (S3)/No/token":   false,
+		"op://Agents/Backup bucket (S3)/token":      false, // two sections have it
+		"op://Agents/Nope/standing":                 false,
+		"op://Nope/Nope/standing":                   false,
+	} {
+		var asked []string
+		_, err := readWithFallback(context.Background(), testDir(), ref, reader(&asked, nil))
+		var missing noField
+		if err == nil || errors.As(err, &missing) != want {
+			t.Errorf("%s: %v, want noField %v", ref, err, want)
+		}
+	}
+	var asked []string
+	_, err := readWithFallback(context.Background(), noFieldsDir{testDir()}, "op://Agents/Cloudflare DNS token/standing", reader(&asked, nil))
+	var missing noField
+	if err == nil || errors.As(err, &missing) {
+		t.Errorf("failed listing: %v", err)
+	}
+}
+
+// noFieldsDir can't list an item's fields.
+type noFieldsDir struct{ *fakeDir }
+
+func (noFieldsDir) Fields(context.Context, string, string) ([]namedField, []named, error) {
+	return nil, nil, errors.New("rate limit exceeded")
+}
+
 func TestPickRules(t *testing.T) {
 	items := testDir().items["v1"]
 	for name, want := range map[string]string{

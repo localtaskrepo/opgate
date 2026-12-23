@@ -12,7 +12,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +60,7 @@ func (f *fakeStore) Resolve(_ context.Context, ref string) (string, error) {
 	defer f.mu.Unlock()
 	v, ok := f.v[ref]
 	if !ok {
-		return "", errors.New("not found")
+		return "", noField{noMatch("no such field")}
 	}
 	return v, nil
 }

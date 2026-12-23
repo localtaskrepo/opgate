@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +198,81 @@ func (s failingStore) Resolve(ctx context.Context, ref string) (string, error) {
 		return "", errors.New("1Password didn't answer")
 	}
 	return s.SecretStore.Resolve(ctx, ref)
+}
+
+// flakyStore fails reads of one field while err is set, and counts the field's reads.
+type flakyStore struct {
+	SecretStore
+	ref   string
+	err   error
+	reads int
+}
+
+func (s *flakyStore) Resolve(ctx context.Context, ref string) (string, error) {
+	if ref == s.ref {
+		s.reads++
+		if s.err != nil {
+			return "", s.err
+		}
+	}
+	return s.SecretStore.Resolve(ctx, ref)
+}
+
+// captureLog collects what is logged until the test ends.
+func captureLog(t *testing.T) *bytes.Buffer {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(old) })
+	return &buf
+}
+
+// checkFailedRead: while the field can't be read, status names the error, the log has it once per read, and 1Password is
+// asked again only after a minute; the entries are back with the first read that works. A missing field is no error
+// and is cached like a list.
+func checkFailedRead(t *testing.T, e *env, ref string, status func() []string) {
+	t.Helper()
+	now := at(t, "2026-11-30 06:00")
+	e.b.now = func() time.Time { return now }
+	e.b.stCacheFor = 10 * time.Minute
+	st := &flakyStore{SecretStore: e.b.store, ref: ref, err: errors.New("1Password didn't answer")}
+	e.b.store = st
+	logged := captureLog(t)
+	failed := func(reads int) {
+		t.Helper()
+		if got := status(); len(got) != 1 || !strings.HasPrefix(got[0], "left out: ") || !strings.Contains(got[0], "1Password didn't answer") {
+			t.Fatalf("status after a failed read: %q", got)
+		}
+		if n := strings.Count(logged.String(), "1Password didn't answer"); st.reads != reads || n != reads {
+			t.Fatalf("%d reads, %d logged, want %d:\n%s", st.reads, n, reads, logged)
+		}
+	}
+	failed(1)
+	now = now.Add(59 * time.Second)
+	failed(1)
+	now = now.Add(time.Second)
+	failed(2)
+	st.err = nil
+	now = now.Add(time.Minute)
+	if got := status(); len(got) != 1 || strings.HasPrefix(got[0], "left out: ") || st.reads != 3 {
+		t.Fatalf("status once 1Password answers again: %q, %d reads", got, st.reads)
+	}
+
+	now = now.Add(10 * time.Minute)
+	logged.Reset()
+	st.err = noField{noMatch("no such field")}
+	for range 2 {
+		if got := status(); len(got) != 0 || st.reads != 4 || logged.Len() != 0 {
+			t.Fatalf("missing field: status %q, %d reads, log %q", got, st.reads, logged)
+		}
+		now = now.Add(9 * time.Minute)
+	}
+}
+
+func TestSameAgainFailedRead(t *testing.T) {
+	e, _, script := jobEnv(t)
+	e.store.set(sameAgainRef, script)
+	checkFailedRead(t, e, sameAgainRef, e.b.sameAgainStatus)
 }
 
 func TestSameAgainRevoked(t *testing.T) {

@@ -165,11 +165,12 @@ type Broker struct {
 	stMu         sync.Mutex // the standing rules (standing.go), cached like the passkeys
 	stCache      []standingRule
 	stErrs       []error
+	stFailed     error // why the last read of the field failed (nil: it worked); stCache is then an older read's
 	stRead       bool
-	stNames      map[string]bool // every rule name in the field, also the ones left out; nil: the field wasn't read
+	stNames      map[string]bool // every rule name in the field, also the ones left out; nil: the field is missing or wasn't read
 	stUntil      time.Time
 	stReads      uint64               // reads of the field so far; a rule carries the one it came from (standingRule.read)
-	stCacheFor   time.Duration        // how long the rules are cached (the service: 10 min; tests: 0)
+	stCacheFor   time.Duration        // how long the rules are cached (the service: 10 min; tests: 0); a failed read: controlRetry
 	stDir        string               // the runs' output (standing.go)
 	stLast       map[string]time.Time // rule name -> the scheduled time it last ran for, kept in stBox
 	stBox        blobStore            // the secret box (nil: stLast in memory only)

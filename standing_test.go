@@ -78,6 +78,8 @@ func TestParseSchedule(t *testing.T) {
 }
 
 const (
+	standingRef = "op://Agents/opgate/standing"
+
 	opsID  = "op://Agents/Ops token review-agent/client id"
 	opsKey = "op://Agents/Ops token review-agent/credential"
 )
@@ -106,7 +108,7 @@ func standingEnv(t *testing.T) (*env, string) {
 
 func setRules(e *env, rules any) {
 	raw, _ := json.Marshal(rules)
-	e.store.set("op://Agents/opgate/standing", string(raw))
+	e.store.set(standingRef, string(raw))
 }
 
 func fileSum(t *testing.T, p string) string {
@@ -290,7 +292,7 @@ func TestStandingRuleRevoke(t *testing.T) {
 	}
 	var rule map[string]any // the owner changing the rule restores it
 	rules := []map[string]any{}
-	json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+	json.Unmarshal([]byte(e.store.v[standingRef]), &rules)
 	rule = rules[0]
 	rule["at"] = "Mon-Fri 07:50"
 	setRules(restarted, []map[string]any{rule})
@@ -303,14 +305,14 @@ func TestStandingRuleRevoke(t *testing.T) {
 // Deleting a rule from the field ends its revoke: added again, the same rule runs. A failed read of the field doesn't.
 func TestStandingRevokeEndsWithTheRule(t *testing.T) {
 	e, _ := standingEnv(t)
-	raw := e.store.v["op://Agents/opgate/standing"]
+	raw := e.store.v[standingRef]
 	tick(e, "2026-11-30 07:45")
 	if code, body := e.post("/u/"+standingTag(t, e)+"/revoke", nil); code != 200 {
 		t.Fatalf("revoke: %d %s", code, body)
 	}
-	delete(e.store.v, "op://Agents/opgate/standing") // can't tell a deleted field from a failed read: kept
+	delete(e.store.v, standingRef) // can't tell a deleted field from a failed read: kept
 	tick(e, "2026-12-01 07:45")
-	e.store.set("op://Agents/opgate/standing", raw)
+	e.store.set(standingRef, raw)
 	tick(e, "2026-12-02 07:45")
 	if o, _ := outcome(t, e); !o.Scheduled.Equal(at(t, "2026-11-30 07:45")) {
 		t.Fatalf("ran after the field couldn't be read: %+v", o)
@@ -319,7 +321,7 @@ func TestStandingRevokeEndsWithTheRule(t *testing.T) {
 	tick(e, "2026-12-03 07:45")
 	restarted := newEnv(t) // also forgotten in the secret box
 	restarted.store, restarted.b.store, restarted.b.stDir, restarted.b.stBox = e.store, e.store, e.b.stDir, e.b.stBox
-	restarted.store.set("op://Agents/opgate/standing", raw) // and adds it again, unchanged
+	restarted.store.set(standingRef, raw) // and adds it again, unchanged
 	tick(restarted, "2026-12-04 07:45")
 	if o, _ := outcome(t, restarted); !o.Scheduled.Equal(at(t, "2026-12-04 07:45")) {
 		t.Fatalf("a rule deleted and added again didn't run: %+v", o)
@@ -391,7 +393,7 @@ func TestStandingResumedRuleCanBeRevokedAgain(t *testing.T) {
 		t.Fatalf("revoke: %d %s", code, body)
 	}
 	rules := []map[string]any{}
-	json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+	json.Unmarshal([]byte(e.store.v[standingRef]), &rules)
 	rules[0]["at"] = "Mon-Fri 07:50"
 	setRules(e, rules)
 	tick(e, "2026-11-30 07:50")
@@ -424,7 +426,7 @@ func TestStandingRevokeAfterAChangeBeforeItsRun(t *testing.T) {
 			tick(e, "2026-11-30 07:46")
 		}
 		rules := []map[string]any{}
-		json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+		json.Unmarshal([]byte(e.store.v[standingRef]), &rules)
 		rules[0]["at"] = "Mon-Fri 07:50"
 		setRules(e, rules)
 		tick(e, "2026-11-30 07:47")
@@ -559,6 +561,51 @@ func TestHourlyScheduleAcrossDST(t *testing.T) {
 	}
 }
 
+func TestStandingFailedRead(t *testing.T) {
+	e, _ := standingEnv(t)
+	checkFailedRead(t, e, standingRef, e.b.standingStatus)
+}
+
+// No rule runs while the field can't be read, also when it was read before; a due rule runs once it can.
+func TestStandingNoRunWhileUnreadable(t *testing.T) {
+	e, _ := standingEnv(t)
+	tick(e, "2026-11-30 07:40")
+	st := &flakyStore{SecretStore: e.b.store, ref: standingRef, err: errors.New("1Password didn't answer")}
+	e.b.store = st
+	tick(e, "2026-11-30 07:45")
+	if uses(e) != 0 {
+		t.Fatal("a rule ran though the field can't be read")
+	}
+	st.err = nil
+	tick(e, "2026-11-30 07:46")
+	if uses(e) != 1 {
+		t.Fatal("the due rule didn't run once the field could be read")
+	}
+}
+
+// Revoke during an outage pauses the rule as last read, not as it last ran.
+func TestStandingRevokeWhileUnreadable(t *testing.T) {
+	e, _ := standingEnv(t)
+	tick(e, "2026-11-30 07:45")
+	tag := standingTag(t, e)
+	rules := []map[string]any{}
+	json.Unmarshal([]byte(e.store.v[standingRef]), &rules)
+	rules[0]["at"] = "Mon-Fri 07:50"
+	setRules(e, rules)
+	tick(e, "2026-11-30 07:47")
+	st := &flakyStore{SecretStore: e.b.store, ref: standingRef, err: errors.New("1Password didn't answer")}
+	e.b.store = st
+	tick(e, "2026-11-30 07:48")
+	if code, body := e.post("/u/"+tag+"/revoke", nil); code != 200 {
+		t.Fatalf("revoke: %d %s", code, body)
+	}
+	st.err = nil
+	tick(e, "2026-11-30 07:50")
+	if uses(e) != 1 {
+		t.Fatal("the changed rule ran after the revoke")
+	}
+}
+
 func TestStandingRulesCheckedOneByOne(t *testing.T) {
 	e, script := standingEnv(t)
 	sum := fileSum(t, script)
@@ -580,11 +627,11 @@ func TestStandingRulesCheckedOneByOne(t *testing.T) {
 	if uses(e) != 1 {
 		t.Fatal("the good rule didn't run")
 	}
-	e.store.set("op://Agents/opgate/standing", "not json")
+	e.store.set(standingRef, "not json")
 	if st := e.b.standingStatus(); len(st) != 1 || !strings.HasPrefix(st[0], "left out: ") {
 		t.Fatalf("broken field: %q", st)
 	}
-	delete(e.store.v, "op://Agents/opgate/standing")
+	delete(e.store.v, standingRef)
 	if st := e.b.standingStatus(); len(st) != 0 {
 		t.Fatalf("no field: %q", st)
 	}
@@ -881,7 +928,7 @@ func TestStandingRevokeKeptAgainstOlderCachedRules(t *testing.T) {
 	tick(e, "2026-11-30 07:45")
 	old, _ := e.b.standingRules(t.Context())
 	rules := []map[string]any{}
-	json.Unmarshal([]byte(e.store.v["op://Agents/opgate/standing"]), &rules)
+	json.Unmarshal([]byte(e.store.v[standingRef]), &rules)
 	rules[0]["at"] = "Mon-Fri 07:50"
 	setRules(e, rules)
 	if _, _, err := e.b.Revoke(standingTag(t, e), false); err != nil {

@@ -118,6 +118,11 @@ type noMatch string
 
 func (e noMatch) Error() string { return string(e) }
 
+// noField: the vault and item are there, the item has no such field (resolveFuzzy).
+type noField struct{ noMatch }
+
+func (e noField) Unwrap() error { return e.noMatch }
+
 // unknownRef: a reference's vault or item isn't there, or its name matches several (checkItem).
 type unknownRef string
 
@@ -235,6 +240,10 @@ func resolveFuzzy(ctx context.Context, dir refDirectory, ref string, read func(s
 	}
 	f, err := pick("field", p.Field, where, cands)
 	if err != nil {
+		var none noMatch
+		if errors.As(err, &none) {
+			err = noField{none}
+		}
 		if byLabel != nil {
 			return "", fmt.Errorf("%w (%w)", err, byLabel)
 		}

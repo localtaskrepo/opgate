@@ -210,28 +210,54 @@ func (r standingRule) slug() string {
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-// standingRules reads the rules from the control item, cached like the passkeys (each request without a grant
-// would otherwise cost a 1Password read). A missing field means no rules.
+// controlRetry is how long a failed read of an optional control item field stands before 1Password is asked again.
+const controlRetry = time.Minute
+
+// controlRetryAt is when a field whose read just failed is read again.
+func (b *Broker) controlRetryAt() time.Time { return b.now().Add(min(controlRetry, b.stCacheFor)) }
+
+// readControlField reads an optional field of the control item. A missing field is not an error: found is false. A
+// failed read is logged.
+func (b *Broker) readControlField(ctx context.Context, field string) (raw string, found bool, err error) {
+	raw, err = b.store.Resolve(ctx, b.cfg.ControlItem+"/"+field)
+	var missing noField
+	if errors.As(err, &missing) {
+		return "", false, nil
+	}
+	if err != nil {
+		log.Printf("%s: can't read the field: %v", field, err)
+		return "", false, fmt.Errorf("can't read the %s field: %w", field, err)
+	}
+	return raw, true, nil
+}
+
+// standingRules reads the rules from the control item, cached like the passkeys (each look at them would otherwise
+// cost a 1Password read). A missing field means no rules. A failed read gives no rules and its error, until the next
+// read after controlRetry.
 func (b *Broker) standingRules(ctx context.Context) ([]standingRule, []error) {
 	b.stMu.Lock()
 	defer b.stMu.Unlock()
 	if b.stRead && b.now().Before(b.stUntil) {
+		if b.stFailed != nil {
+			return nil, []error{b.stFailed}
+		}
 		return b.stCache, b.stErrs
 	}
-	raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/standing")
-	if err != nil && ctx.Err() != nil {
-		return nil, []error{fmt.Errorf("reading the standing rules: %w", err)} // not cached: try again next time
+	raw, found, err := b.readControlField(ctx, "standing")
+	if err != nil { // stCache stays for ruleVersionNow; without names, no revoke is retired
+		b.stFailed, b.stNames, b.stRead, b.stUntil = err, nil, true, b.controlRetryAt()
+		return nil, []error{err}
 	}
-	b.cacheStandingLocked(raw, err == nil)
+	b.cacheStandingLocked(raw, found)
 	return b.stCache, b.stErrs
 }
 
-// cacheStandingLocked keeps what a read of the field gave (b.stMu held); a field that wasn't read means no rules.
-func (b *Broker) cacheStandingLocked(raw string, read bool) {
+// cacheStandingLocked keeps what a read of the field gave (b.stMu held); a missing field (found false) means no rules.
+func (b *Broker) cacheStandingLocked(raw string, found bool) {
 	var rules []standingRule
 	var errs []error
 	var names map[string]bool
-	if read {
+	if found {
 		rules, errs = parseStanding(raw)
 		names = fieldNames(raw)
 	}
@@ -243,17 +269,19 @@ func (b *Broker) cacheStandingLocked(raw string, read bool) {
 		rules[i].read = b.stReads
 	}
 	b.stCache, b.stErrs, b.stNames, b.stRead, b.stUntil = rules, errs, names, true, b.now().Add(b.stCacheFor)
+	b.stFailed = nil
 }
 
 // ruleVersionNow is the version of the rule in the control item, read now rather than from the cache: Revoke pauses
-// the rule as the owner last changed it, also before that change first ran. If the read fails, the cached rules
-// answer; "" when neither has the rule. Also says which read of the field the answer came from.
+// the rule as the owner last changed it, also before that change first ran. If the read fails or the field is
+// missing, the rules last read answer; "" when neither has the rule. Also says which read of the field the answer
+// came from.
 func (b *Broker) ruleVersionNow(name string) (string, uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	b.stMu.Lock()
 	defer b.stMu.Unlock()
-	if raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/standing"); err == nil {
+	if raw, found, _ := b.readControlField(ctx, "standing"); found { // a failed read is logged there
 		b.cacheStandingLocked(raw, true)
 	}
 	for _, r := range b.stCache {

@@ -32,6 +32,7 @@ func TestAuthError(t *testing.T) {
 
 		{"not found", notFound, false},
 		{"not found, named like a refusal", noMatch(`no item "session expired" in Agents`), false},
+		{"missing field, named like a refusal", noField{noMatch(`no field "session expired" in opgate`)}, false},
 		{"unknown reference, named like a refusal", unknownRef(`no item "expired token" in Agents`), false},
 		{"wrapped reference named like a refusal", fmt.Errorf(`reading "session expired": %w`, notFound), false},
 		{"permission", errors.New("you don't have the right permissions to access this resource"), false},

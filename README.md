@@ -149,7 +149,8 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
       time: every day); `:MM` runs at minute MM of every hour (`":15"`, `"Mon-Fri :15"`; `"hourly"` is `":00"`).
       The name gives the output's file name (letters and digits, `-` for the rest). A rule that doesn't check out is
       left out and listed by `opgate status`; read again within 10 minutes of an edit, or at once with
-      `opgate reload`.
+      `opgate reload`. While 1Password can't be read, no rule runs, `opgate status` and the log say why, and opgate
+      tries again after a minute.
     - `same-again` (optional): the scripts whose scheduled runs may get "same again", one absolute path per line
       (no `..`, no spaces), `#` comments. For example `/Users/me/ops/deploy.sh`. `opgate status` lists them and the lines left out;
       read again like `standing`. A script taken off the list asks again, also while its grant runs.

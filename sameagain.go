@@ -17,7 +17,7 @@ import (
 // sameAgainList is what a read of the field gave.
 type sameAgainList struct {
 	scripts []string
-	errs    []error // lines left out
+	errs    []error // lines left out, or why the field can't be read
 }
 
 func parseSameAgain(raw string) *sameAgainList {
@@ -32,8 +32,8 @@ func parseSameAgain(raw string) *sameAgainList {
 	return l
 }
 
-// sameAgain reads the list from the control item, cached like the standing rules. A missing field or a failed read
-// means no scripts; a read that ran out of time isn't cached.
+// sameAgain reads the list from the control item, cached like the standing rules. A missing field means no
+// scripts. A failed read gives no scripts and its error, until the next read after controlRetry.
 func (b *Broker) sameAgain() *sameAgainList {
 	b.saMu.Lock()
 	defer b.saMu.Unlock()
@@ -42,14 +42,12 @@ func (b *Broker) sameAgain() *sameAgainList {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
-	raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/same-again")
-	if err != nil && ctx.Err() != nil {
-		return &sameAgainList{}
+	raw, _, err := b.readControlField(ctx, "same-again")
+	if err != nil {
+		b.saCache, b.saUntil = &sameAgainList{errs: []error{err}}, b.controlRetryAt()
+		return b.saCache
 	}
-	l := &sameAgainList{}
-	if err == nil {
-		l = parseSameAgain(raw)
-	}
+	l := parseSameAgain(raw)
 	for _, e := range l.errs {
 		log.Printf("same-again: %v", e)
 	}
@@ -75,7 +73,7 @@ func (b *Broker) jobIdent(ps []proc) string {
 	return s.id + "|cwd:" + ps[1].Cwd + "|job"
 }
 
-// sameAgainStatus lists the scripts and the lines left out for `opgate status`.
+// sameAgainStatus lists the scripts and the lines left out (or why the field can't be read) for `opgate status`.
 func (b *Broker) sameAgainStatus() []string {
 	l := b.sameAgain()
 	out := slices.Clone(l.scripts)
