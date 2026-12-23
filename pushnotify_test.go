@@ -581,6 +581,83 @@ func TestSettingsNeedUnlock(t *testing.T) {
 	}
 }
 
+// After the push service ended a subscription, turning notifications on again in that browser (a new endpoint) keeps
+// its device with name and levels and ends the overview's warning. Another ended device, even with the same name, stays.
+func TestTurnOnAgainAfterGone(t *testing.T) {
+	e, re, a := pushEnv(t)
+	_, _, cookies := e.unlock(a, 0x05)
+	subscribe := func(endpoint, replaces string) string {
+		t.Helper()
+		br := newTestBrowser()
+		code, body := e.postWith("/notify/subscribe", map[string]any{"endpoint": "https://fcm.googleapis.com/fcm/send/" + endpoint,
+			"p256dh": b64u.EncodeToString(br.key.PublicKey().Bytes()), "auth": b64u.EncodeToString(br.auth),
+			"name": "Phone", "mobile": true, "replaces": replaces}, cookies)
+		if code != 200 {
+			t.Fatalf("subscribe %s: %d %s", endpoint, code, body)
+		}
+		var out struct{ ID string }
+		json.Unmarshal([]byte(body), &out)
+		return out.ID
+	}
+	warnings := func() int {
+		_, ov := e.getPage("/")
+		return strings.Count(ov, "Notifications on Phone stopped")
+	}
+	mine, other := subscribe("a", ""), subscribe("b", "")
+	e.postWith("/notify/level", map[string]string{"id": mine, "cat": "daily", "level": "off"}, cookies)
+	s, _ := re.r.prefs.get()
+	old := s.Devices[0]
+	for range failingAfter {
+		re.r.prefs.record(old, errors.New("push service: 500"), time.Now())
+	}
+	for _, d := range s.Devices {
+		re.r.prefs.record(d, errPushGone, time.Now())
+	}
+	if n := warnings(); n != 2 {
+		t.Fatalf("%d warnings for two ended devices", n)
+	}
+
+	if id := subscribe("a2", mine); id != mine {
+		t.Errorf("turned on again as %s, want %s", id, mine)
+	}
+	s, _ = re.r.prefs.get()
+	if len(s.Devices) != 2 {
+		t.Fatalf("%d devices, want 2", len(s.Devices))
+	}
+	if d := s.Devices[0]; d.ID != mine || d.Name != "Phone" || d.level("daily") != lvOff || !d.Gone.IsZero() || !strings.HasSuffix(d.Endpoint, "/a2") {
+		t.Errorf("the device turned on again: %+v", d)
+	}
+	if d := s.Devices[1]; d.ID != other || d.Gone.IsZero() || !strings.HasSuffix(d.Endpoint, "/b") {
+		t.Errorf("the other ended device: %+v", d)
+	}
+	if n := warnings(); n != 1 {
+		t.Errorf("%d warnings, want the other device's only", n)
+	}
+	if st := re.r.prefs.statusOf(mine); st.Fails != 0 {
+		t.Errorf("the old subscription's failures still count: %+v", st)
+	}
+
+	// a push still on its way to the old subscription doesn't end the new one
+	re.r.prefs.record(old, errPushGone, time.Now())
+	if s, _ := re.r.prefs.get(); !s.Devices[0].Gone.IsZero() {
+		t.Error("the old subscription's end marked the new one")
+	}
+	// a subscription opgate knows wins over the device the browser remembers
+	if id := subscribe("a2", other); id != mine {
+		t.Errorf("a known subscription went to %s", id)
+	}
+	// without a device to replace, or with one that was removed, it is a new device
+	if id := subscribe("c", ""); id == mine || id == other {
+		t.Error("an unknown browser took over an ended device with the same name")
+	}
+	if id := subscribe("d", "removed"); id == mine || id == other {
+		t.Error("a removed device's browser took over another device")
+	}
+	if s, _ := re.r.prefs.get(); len(s.Devices) != 4 || s.Devices[1].Gone.IsZero() {
+		t.Errorf("devices %+v", s.Devices)
+	}
+}
+
 // The push's Approve link starts the passkey prompt on a desktop; the bare link (an agent can open it) doesn't.
 func TestApproveLinkTokenFromPush(t *testing.T) {
 	e, _, _ := pushEnv(t)

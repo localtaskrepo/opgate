@@ -73,17 +73,24 @@ async function open(url) {
   return self.clients.openWindow(url);
 }
 
-// The browser renewed the subscription: tell opgate (it only accepts this for a subscription it knows).
+// The browser renewed the subscription: tell opgate (it only accepts this for a subscription it knows). Some browsers
+// leave out the old subscription; then the one the notifications page remembered (app.js, remember) says which it was.
+const DEVICE = '/notify/device';
 self.addEventListener('pushsubscriptionchange', e => {
   e.waitUntil((async () => {
-    const old = e.oldSubscription;
+    const cache = await caches.open('opgate');
+    const was = await (await cache.match(DEVICE))?.json() || {};
+    const old = e.oldSubscription?.endpoint || was.endpoint;
+    const options = e.oldSubscription?.options || (was.key && { userVisibleOnly: true, applicationServerKey: was.key });
     let sub = e.newSubscription;
-    if (!sub && old) sub = await self.registration.pushManager.subscribe(old.options);
-    if (!old || !sub) return;
+    if (!sub && options) sub = await self.registration.pushManager.subscribe(options);
+    if (!old || !sub || sub.endpoint === old) return;
     const j = sub.toJSON();
-    await fetch('/notify/resubscribe', {
+    const r = await fetch('/notify/resubscribe', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ old: old.endpoint, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }),
+      body: JSON.stringify({ old, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }),
     });
+    // refused or offline: keep the old one, so "Turn on again" on the page still finds its device
+    if (r.ok) await cache.put(DEVICE, new Response(JSON.stringify({ ...was, endpoint: j.endpoint })));
   })());
 });

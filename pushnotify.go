@@ -82,6 +82,11 @@ func (d pushDevice) level(cat string) string {
 	return c.Desktop
 }
 
+// renew gives the device the browser's new subscription; its name and levels stay.
+func (d *pushDevice) renew(in subIn) {
+	d.Endpoint, d.P256dh, d.Auth, d.Gone = in.Endpoint, in.P256dh, in.Auth, time.Time{}
+}
+
 type notifySettings struct {
 	Devices []pushDevice `json:"devices"`
 }
@@ -185,14 +190,16 @@ func (p *notifyPrefs) statusOf(id string) devStatus {
 	return devStatus{}
 }
 
-// forget drops a removed device's status.
+// forget drops the status of a device that was removed or has a new subscription.
 func (p *notifyPrefs) forget(id string) {
 	p.mu.Lock()
 	delete(p.status, id)
 	p.mu.Unlock()
 }
 
-func (p *notifyPrefs) record(id string, err error, now time.Time) {
+// record keeps how a push to d went; d is the device as it was when the push left.
+func (p *notifyPrefs) record(d pushDevice, err error, now time.Time) {
+	id := d.ID
 	p.mu.Lock()
 	if p.status == nil {
 		p.status = map[string]*devStatus{}
@@ -212,7 +219,8 @@ func (p *notifyPrefs) record(id string, err error, now time.Time) {
 	if errors.Is(err, errPushGone) {
 		if uerr := p.update(func(s *notifySettings) error {
 			for i := range s.Devices {
-				if s.Devices[i].ID == id && s.Devices[i].Gone.IsZero() {
+				// turned on again meanwhile: the push went to the subscription before
+				if s.Devices[i].ID == id && s.Devices[i].Endpoint == d.Endpoint && s.Devices[i].Gone.IsZero() {
 					s.Devices[i].Gone = now
 				}
 			}
@@ -317,7 +325,7 @@ func (n *notifyRouter) fanout(devs []pushDevice, build func(d pushDevice) (pushM
 			ctx, cancel := context.WithTimeout(context.Background(), pushSendTimeout)
 			defer cancel()
 			err := n.push.Send(ctx, d, payload, o)
-			n.prefs.record(d.ID, err, n.now())
+			n.prefs.record(d, err, n.now())
 			if err != nil {
 				err = fmt.Errorf("%s: %w", d.Name, err)
 			} else if arrived != nil {

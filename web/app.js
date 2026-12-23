@@ -558,6 +558,20 @@ if (notify) {
   };
   const state = $('thisstate'), subBtn = $('subscribe');
   const devices = [...document.querySelectorAll('.dev')];
+  // What this browser is to opgate ({id, endpoint, key}), also once its subscription is lost. In the Cache API because
+  // the service worker reads it too (sw.js, pushsubscriptionchange).
+  const remember = async v => (await caches.open('opgate')).put('/notify/device', new Response(JSON.stringify(v)));
+  const remembered = async () => (await (await caches.open('opgate')).match('/notify/device'))?.json();
+  // this browser's device: by its subscription, else the one it remembers
+  const thisDevice = async sub => {
+    const hash = sub && await hashOf(sub.endpoint);
+    const mine = sub && devices.find(d => d.dataset.hash === hash);
+    if (mine) return { dev: mine, current: true };
+    const was = await remembered().catch(() => null);
+    return { dev: was && devices.find(d => d.dataset.id === was.id), current: false };
+  };
+  const said = sessionStorage.getItem('opgate.notify'); // said before the reload
+  if (said) { sessionStorage.removeItem('opgate.notify'); nSay(said); }
   const subscribe = async () => {
     if (!unlocked) return needUnlock();
     subBtn.disabled = true;
@@ -568,14 +582,20 @@ if (notify) {
       if (!reg) throw new Error('no service worker');
       const key = b64u.dec(notify.dataset.key);
       let sub = await reg.pushManager.getSubscription();
-      if (sub && sub.options.applicationServerKey &&
-        b64u.enc(sub.options.applicationServerKey) !== b64u.enc(key)) { await sub.unsubscribe(); sub = null; }
+      const { dev, current } = await thisDevice(sub);
+      const ended = current && dev.classList.contains('gone'); // the push service refuses it: sending again fails
+      const otherKey = sub && sub.options.applicationServerKey && b64u.enc(sub.options.applicationServerKey) !== b64u.enc(key);
+      if (ended || otherKey) { await sub.unsubscribe(); sub = null; }
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       const j = sub.toJSON();
-      const known = devices.find(d => d.dataset.hash === state.dataset.hash);
-      const name = known ? known.dataset.name : (prompt('Name for this device', guessName()) || guessName());
-      const r = await post('/notify/subscribe', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, name, mobile });
-      await post('/notify/test', { id: r.id });
+      const name = dev ? dev.dataset.name : (prompt('Name for this device', guessName()) || guessName());
+      const r = await post('/notify/subscribe', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, name, mobile, replaces: dev?.dataset.id });
+      await remember({ id: r.id, endpoint: j.endpoint, key: notify.dataset.key }).catch(() => {});
+      try {
+        await post('/notify/test', { id: r.id });
+      } catch (err) {
+        sessionStorage.setItem('opgate.notify', `Notifications are on for ${name}, but the test push failed: ${err.message}`);
+      }
       location.reload();
     } catch (err) {
       subBtn.disabled = false;
@@ -591,13 +611,16 @@ if (notify) {
     if (!notify.dataset.key) { state.textContent = 'Web push isn’t available (see above).'; return; }
     const reg = await swReady;
     const sub = reg && await reg.pushManager.getSubscription();
-    const hash = sub ? await hashOf(sub.endpoint) : '';
-    state.dataset.hash = hash;
-    const mine = hash && devices.find(d => d.dataset.hash === hash);
+    const { dev: mine, current } = await thisDevice(sub);
     if (mine) {
       mine.classList.add('this');
       mine.querySelector('.thisbadge').hidden = false;
-      if (mine.classList.contains('gone')) {
+      if (current) remember({ id: mine.dataset.id, endpoint: sub.endpoint, key: notify.dataset.key }).catch(() => {});
+      if (!current && Notification.permission === 'denied') {
+        state.textContent = 'Notifications are blocked for this site in the browser settings. Allow them, then turn them on again here (keeps its settings).';
+        subBtn.textContent = 'Turn on again';
+        subBtn.hidden = false;
+      } else if (!current || mine.classList.contains('gone')) {
         state.textContent = 'This device’s subscription ended. Turn it on again (keeps its settings).';
         subBtn.textContent = 'Turn on again';
         subBtn.hidden = false;

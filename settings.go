@@ -84,7 +84,7 @@ func (b *Broker) settingsPage(req *http.Request) settingsData {
 		st := n.prefs.statusOf(dev.ID)
 		switch {
 		case v.Gone:
-			v.Status, v.StatusLevel = "Stopped "+ago(now, dev.Gone)+": the browser ended the subscription. Turn notifications on again on that device.", "bad"
+			v.Status, v.StatusLevel = "Stopped "+ago(now, dev.Gone)+": the browser ended the subscription. Turn notifications on again on that device. If it then shows up as a new device, remove this one.", "bad"
 		case st.Fails > 0:
 			v.Status, v.StatusLevel = fmt.Sprintf("Failing (%d× in a row, last %s): %s", st.Fails, clock(now, st.LastFail), short(st.Err, 200)), "warn"
 		case !st.LastOK.IsZero():
@@ -138,7 +138,8 @@ func (b *Broker) logSettings(what string) {
 
 // subIn is a browser's push subscription as the page (or the service worker) sends it.
 type subIn struct {
-	Old      string `json:"old"` // resubscribe: the endpoint it replaces
+	Old      string `json:"old"`      // resubscribe: the endpoint it replaces
+	Replaces string `json:"replaces"` // subscribe: the device (ID) this browser was before; never guessed from the name
 	Endpoint string `json:"endpoint"`
 	P256dh   string `json:"p256dh"`
 	Auth     string `json:"auth"`
@@ -220,12 +221,15 @@ func (b *Broker) settingsRoutes(mux *http.ServeMux) {
 		}
 		id, name, renewed := "", cleanName(in.Name), false
 		err := b.push.prefs.update(func(s *notifySettings) error {
-			for i, d := range s.Devices {
-				if d.Endpoint == in.Endpoint { // the same browser again: new keys, keep its settings
-					s.Devices[i].P256dh, s.Devices[i].Auth, s.Devices[i].Gone = in.P256dh, in.Auth, time.Time{}
-					id, name, renewed = d.ID, d.Name, true
-					return nil
-				}
+			// the same browser again keeps its device: found by the subscription, else by the ID the browser remembers
+			i := slices.IndexFunc(s.Devices, func(d pushDevice) bool { return d.Endpoint == in.Endpoint })
+			if i < 0 && in.Replaces != "" {
+				i = slices.IndexFunc(s.Devices, func(d pushDevice) bool { return d.ID == in.Replaces })
+			}
+			if i >= 0 {
+				s.Devices[i].renew(in)
+				id, name, renewed = s.Devices[i].ID, s.Devices[i].Name, true
+				return nil
 			}
 			if len(s.Devices) >= maxDevices {
 				return fmt.Errorf("already %d devices: remove one first", maxDevices)
@@ -239,6 +243,7 @@ func (b *Broker) settingsRoutes(mux *http.ServeMux) {
 			return nil, err
 		}
 		if renewed {
+			b.push.prefs.forget(id)
 			b.logSettings("notifications renewed on " + name)
 		} else {
 			b.logSettings("notifications turned on for " + name)
@@ -337,18 +342,19 @@ func (b *Broker) settingsRoutes(mux *http.ServeMux) {
 			writeJSON(w, nil, err)
 			return
 		}
-		name := ""
+		id, name := "", ""
 		err := b.push.prefs.update(func(s *notifySettings) error {
 			for i, d := range s.Devices {
 				if d.Endpoint == in.Old {
-					s.Devices[i].Endpoint, s.Devices[i].P256dh, s.Devices[i].Auth, s.Devices[i].Gone = in.Endpoint, in.P256dh, in.Auth, time.Time{}
-					name = d.Name
+					s.Devices[i].renew(in)
+					id, name = d.ID, d.Name
 					return nil
 				}
 			}
 			return errors.New("unknown subscription")
 		})
 		if err == nil {
+			b.push.prefs.forget(id)
 			b.logSettings("subscription renewed by the browser on " + name)
 		}
 		writeJSON(w, map[string]string{"status": "renewed"}, err)
