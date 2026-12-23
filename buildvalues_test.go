@@ -36,3 +36,14 @@ func TestGuideSaysHowToStoreSecrets(t *testing.T) {
 		}
 	}
 }
+
+// The guide tells agents not to cut the owner's time to answer short, and how to end before an app's own 2 h limit.
+func TestGuideKeepsFullWait(t *testing.T) {
+	g := strings.Join(strings.Fields(guideText()), " ")
+	for _, want := range []string{"Don't shorten that", `no "timeout"`, "unless the secret is useless later",
+		"keep waiting, don't withdraw it", "stops background commands after 2 h", "--wait 115m"} {
+		if !strings.Contains(g, want) {
+			t.Errorf("guide lacks %q", want)
+		}
+	}
+}
