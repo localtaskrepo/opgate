@@ -16,6 +16,9 @@ import (
 // systemBundle is macOS's PEM bundle of the public roots (the base of the command's trust bundle).
 const systemBundle = "/etc/ssl/cert.pem"
 
+// localAddrs is the command's NO_PROXY: never an approved host (those have a dot and aren't IP addresses).
+const localAddrs = "localhost,127.0.0.1,::1"
+
 // runProxied is `opgate run --proxy`: ask with the hosts, then run the command with placeholders and the run's
 // proxy, staying connected (the service closes the proxy when this process hangs up). It returns the command's
 // exit code.
@@ -109,8 +112,9 @@ func parseEnvRefs(envs []string) (map[string]string, []string, error) {
 	return vars, refs, nil
 }
 
-// proxyEnv is the command's environment: each variable's placeholder, the proxy, and a trust bundle (the system's
-// roots plus the run's CA, written to dir) for the usual TLS stacks: OpenSSL/LibreSSL, curl, Python, Node.
+// proxyEnv is the command's environment: each variable's placeholder, the proxy (for all but local addresses), and a
+// trust bundle (the system's roots plus the run's CA, written to dir) for the usual TLS stacks: OpenSSL/LibreSSL,
+// curl, Python, Node.
 func proxyEnv(environ []string, vars map[string]string, g *ProxyGrant, dir string) ([]string, error) {
 	caFile := filepath.Join(dir, "opgate-ca.pem")
 	if err := os.WriteFile(caFile, []byte(g.CA), 0o600); err != nil {
@@ -130,6 +134,7 @@ func proxyEnv(environ []string, vars map[string]string, g *ProxyGrant, dir strin
 	}
 	set := map[string]string{
 		"HTTPS_PROXY": g.URL, "https_proxy": g.URL,
+		"NO_PROXY": localAddrs, "no_proxy": localAddrs, // the caller's could send an approved host past the listener
 		"SSL_CERT_FILE": bundle, "CURL_CA_BUNDLE": bundle, "REQUESTS_CA_BUNDLE": bundle,
 		"NODE_EXTRA_CA_CERTS": caFile, "NODE_USE_ENV_PROXY": "1",
 	}

@@ -58,14 +58,15 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   a wildcard (`*.example.com`) covers only hosts of that registrable domain, and one over a public suffix (`*.co.uk`)
   is refused. WebSockets (`wss://`) to an approved host work: the handshake's approved headers get the value, the
   messages pass through unchanged (a placeholder in one stays a placeholder), and the connection closes with the
-  listener. Other hosts get a plain tunnel and only ever see the placeholder; plain HTTP is refused. The CA is
-  made per run, is name-constrained to the approved hosts and its key is only in opgate's memory; the listener
-  closes when cmd exits, when the owner revokes it (the overview lists it with its requests; a notice at most once
-  a minute) or after the duration picked on the page ("Once": 1 h). The approval page and push show the hosts with
-  their ports, and a "same again" grant covers only the same hosts and headers. Always asks on the phone
-  (1Password's prompt would hand the value to the client). Doesn't work for tools that ignore those variables
-  (Go-built CLIs on macOS, which use the system keychain's trust) or pin certificates; HTTP/1.1 between cmd and
-  opgate.
+  listener. Other hosts get a plain tunnel and only ever see the placeholder; plain HTTP is refused. cmd's `NO_PROXY`
+  and `no_proxy` are always `localhost,127.0.0.1,::1`, replacing the caller's: local addresses are reached directly,
+  HTTPS to every other host goes through the listener. The CA is made per run, is name-constrained to the approved
+  hosts and its key is only in opgate's memory; the listener closes when cmd exits, when the owner revokes it (the
+  overview lists it with its requests; a notice at most once a minute) or after the duration picked on the page
+  ("Once": 1 h). The approval page and push show the hosts with their ports, and a "same again" grant covers only the
+  same hosts and headers. Always asks on the phone (1Password's prompt would hand the value to the client). Doesn't
+  work for tools that ignore those variables (Go-built CLIs on macOS, which use the system keychain's trust) or pin
+  certificates; HTTP/1.1 between cmd and opgate.
 - **ssh agent** at `~/.ssh/opgate-agent.sock`: opgate's keys first, then the 1Password agent's keys for the
   owner's own sessions (a process chain through a terminal app or sshd, `OPGATE_OWNER_ROOTS`); recognised agents and
   detached processes only get opgate's keys (an agent opgate doesn't recognise, started in a terminal, counts as the

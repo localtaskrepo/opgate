@@ -155,6 +155,44 @@ curl -sS --fail -H "x-api-key: $KEY" -H "X-Other: $KEY" https://api.example.test
 	}
 }
 
+// A NO_PROXY in the caller's environment doesn't send approved hosts past the listener; local addresses skip every proxy.
+func TestProxyRunReplacesNoProxy(t *testing.T) {
+	e, sock, _, _ := proxyEnvTest(t)
+	hello := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("local server")) })
+	plain, secure := httptest.NewServer(hello), httptest.NewTLSServer(hello)
+	defer plain.Close()
+	defer secure.Close()
+	dir := t.TempDir()
+	t.Setenv("OUT", dir)
+	t.Setenv("PLAIN", plain.URL)
+	t.Setenv("SECURE", secure.URL)
+	t.Setenv("http_proxy", "http://127.0.0.1:1") // the caller's own proxy, unreachable: a local request must not go there
+	script := `curl -sS --fail -m 10 -H "x-api-key: $KEY" https://api.example.test/ > "$OUT/approved" &&
+curl -sS --fail -m 10 "$PLAIN" > "$OUT/plain" && curl -sS --fail -m 10 -k "$SECURE" > "$OUT/secure"`
+	vars, refs, _ := parseEnvRefs([]string{"KEY=" + proxyRef})
+	for _, noProxy := range []string{"api.example.test", "*", ""} {
+		t.Setenv("NO_PROXY", noProxy)
+		t.Setenv("no_proxy", noProxy)
+		approveWhenAsked(t, e.b)
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err := runProxiedOn(c, vars, refs, &ProxySpec{Hosts: []string{"api.example.test"}, Headers: []string{"x-api-key"}},
+			"/bin/sh", []string{"sh", "-c", script}, "call the API with NO_PROXY set", dir)
+		c.Close()
+		if err != nil || code != 0 {
+			t.Errorf("NO_PROXY=%q: code %d, %v", noProxy, code, err)
+			continue
+		}
+		for file, want := range map[string]string{"approved": "x-api-key=" + proxySecret + " ", "plain": "local server", "secure": "local server"} {
+			if got, _ := os.ReadFile(filepath.Join(dir, file)); !strings.Contains(string(got), want) {
+				t.Errorf("NO_PROXY=%q: %s got %q, want %q", noProxy, file, got, want)
+			}
+		}
+	}
+}
+
 // startSession approves a proxied request directly and returns its grant.
 func startSession(t *testing.T, e *env, spec ProxySpec) *ProxyGrant {
 	r := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{proxyRef}, Reason: "call the API through the proxy", Proxy: &spec})
