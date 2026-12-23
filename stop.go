@@ -23,11 +23,14 @@ var restartWait = 2 * time.Minute
 
 var errStopping = errors.New("opgate is restarting")
 
-// stop takes no more requests, ends the waiting ones and waits until those, and the ones being decided, are logged and
-// their clients told.
+// stop takes no more requests and starts no standing rule, ends the waiting requests and the runs in progress, and
+// waits until those, and the requests being decided, are logged and their clients and the owner told.
 func (b *Broker) stop() {
 	b.mu.Lock()
 	b.stopping = true
+	for _, run := range b.stActive {
+		run.stop(errStandingRestart)
+	}
 	b.mu.Unlock()
 	for _, r := range b.Pending() {
 		res := Result{Status: "error", Error: restartedDetail}
@@ -46,7 +49,7 @@ func (b *Broker) stop() {
 	}
 }
 
-// working counts what stop waits for: a decision or an answer to a client in progress.
+// working counts what stop waits for: a decision, an answer to a client or a standing rule's run in progress.
 func (b *Broker) working(n int) {
 	b.mu.Lock()
 	b.busy += n

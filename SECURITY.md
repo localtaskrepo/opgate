@@ -100,6 +100,12 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   can skip or resume a run; opgate reads the box before each run, and while it can't, no rule runs. If saving the
   revoke fails, the page and `opgate status` say it holds only until opgate restarts and offer Revoke again; opgate
   retries the save every tick, and both then say it holds.
+  A restart ends a run in progress: no run starts once opgate is stopping, the script's process group is killed, and
+  a run whose script got the values is reported as failed and never repeated; one that hadn't got them runs again.
+  Runs without an audit line yet are kept in the secret box too, so a crash is reported at the next start. The script
+  isn't stopped by a crash: it keeps the values it got until it ends. A child that left the script's process group
+  outlives any stop. The next start takes a run whose ID is in the audit log as reported; the ID is random and only
+  in the secret box until that line is written, so no process can plant one to hide a run.
   That folder's `.json` and `.out` are files of the user, which any process of the user can replace: the owner's
   record of a run is its notice and page.
 - **"Same again"** grants, for the time the owner picked, cover the same references from the same script (path and

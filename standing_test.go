@@ -984,7 +984,7 @@ func TestStandingRevokeKeptAgainstOlderCachedRules(t *testing.T) {
 	if _, _, err := e.b.Revoke(standingTag(t, e), false); err != nil {
 		t.Fatal(err)
 	}
-	e.b.runStanding(old[0], at(t, "2026-12-01 07:45")) // as a tick holding the old rules would, after Revoke
+	e.b.runStanding(old[0], at(t, "2026-12-01 07:45"), randomID(8)) // as a tick holding the old rules would, after Revoke
 	if o, _ := outcome(t, e); o.Error != errStandingRevoked.Error() {
 		t.Fatalf("the old rule ran after the revoke: %+v", o)
 	}
@@ -1003,7 +1003,7 @@ func TestStandingRevokeStopsAQueuedRun(t *testing.T) {
 	}
 	os.Remove(filepath.Join(dir, "started"))
 	rules, _ := e.b.standingRules(t.Context())
-	e.b.runStanding(rules[0], at(t, "2026-12-01 07:45")) // as the tick's goroutine would, after Revoke
+	e.b.runStanding(rules[0], at(t, "2026-12-01 07:45"), randomID(8)) // as the tick's goroutine would, after Revoke
 	if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
 		t.Fatal("the script ran after Revoke")
 	}

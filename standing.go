@@ -344,7 +344,8 @@ func (b *Broker) standingTick(now time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	rules, _ := b.standingRules(ctx)
 	cancel()
-	if b.loadRevokedRules() == nil {
+	revokedErr := b.loadRevokedRules()
+	if revokedErr == nil {
 		b.retireRevokes()
 	}
 	defer func() {
@@ -352,9 +353,16 @@ func (b *Broker) standingTick(now time.Time) {
 			log.Printf("standing: %v", err)
 		}
 	}()
+	b.stMu.Lock()
+	failed := b.stFailed
+	b.stMu.Unlock()
+	if failed != nil || revokedErr != nil || !b.loadLastSlots() || !b.recoverRuns() {
+		return
+	}
+	b.reportMissed(rules, now)
 	for _, rule := range rules {
 		slot, ok := rule.sched.due(now.Local())
-		if !ok || !b.loadLastSlots() || b.loadRevokedRules() != nil {
+		if !ok {
 			continue
 		}
 		b.mu.Lock()
@@ -367,17 +375,15 @@ func (b *Broker) standingTick(now time.Time) {
 			log.Printf("standing %s: not run: %v", rule.Name, err)
 			continue
 		}
-		b.mu.Lock()
-		b.stLast[rule.Name] = slot
-		last := maps.Clone(b.stLast)
-		b.mu.Unlock()
-		if err := b.saveLastSlots(last); err != nil { // runs anyway: a second run after a restart beats a lost one
-			log.Printf("standing %s: saving the scheduled time: %v", rule.Name, err)
+		id, ok := b.queueRun(rule, slot)
+		if !ok {
+			return
 		}
 		b.stRuns.Add(1)
 		go func() {
 			defer b.stRuns.Done()
-			b.runStanding(rule, slot)
+			defer b.working(-1)
+			b.runStanding(rule, slot, id)
 		}()
 	}
 }
@@ -385,8 +391,8 @@ func (b *Broker) standingTick(now time.Time) {
 // standingLastBlob is the secret box's entry with the scheduled time each rule last ran for (JSON, by rule name).
 const standingLastBlob = "standing-last"
 
-// loadLastSlots reads the scheduled times from the secret box on the first due rule. It reports false while the box
-// can't be read: the run waits for the next tick rather than run twice.
+// loadLastSlots reads the scheduled times from the secret box once. It reports false while the box can't be read: the
+// run waits for the next tick rather than run twice.
 func (b *Broker) loadLastSlots() bool {
 	b.mu.Lock()
 	loaded := b.stLast != nil
@@ -466,8 +472,8 @@ type standingRun struct {
 	done chan struct{}
 }
 
-// startRun registers a run of rule, unless the rule is revoked: Revoke sets the flag and stops the registered run
-// under the same lock, so no run gets the values after Revoke returns.
+// startRun registers a run of rule, unless the rule is revoked or opgate is stopping (the context's cause): Revoke and
+// stop set their flag and stop the registered run under the same lock, so no run gets the values after they return.
 func (b *Broker) startRun(rule standingRule) (context.Context, *standingRun, bool) {
 	ctx, stop := context.WithCancelCause(context.Background())
 	run := &standingRun{stop: stop, done: make(chan struct{})}
@@ -479,6 +485,10 @@ func (b *Broker) startRun(rule standingRule) (context.Context, *standingRun, boo
 	b.stVersion[rule.Name] = rule.version()
 	if b.ruleRevokedLocked(rule) {
 		stop(errStandingRevoked)
+		return ctx, run, false
+	}
+	if b.stopping {
+		stop(errStandingRestart)
 		return ctx, run, false
 	}
 	if b.stActive == nil {
@@ -656,29 +666,47 @@ func (b *Broker) stopRun(run *standingRun) {
 	}
 }
 
-// runStanding runs rule's script for the scheduled time slot, writes its output and outcome, and audits and
-// notifies the run.
-func (b *Broker) runStanding(rule standingRule, slot time.Time) {
+// runStanding runs rule's script for the scheduled time slot, writes its output and outcome, and audits (as id) and
+// notifies the run. One that stop ended before the script got the values stays in the secret box to run again.
+func (b *Broker) runStanding(rule standingRule, slot time.Time, id string) {
 	o := standingOutcome{Rule: rule.Name, Script: rule.Script, SHA256: rule.SHA256, Scheduled: slot, Started: b.now(),
 		Exit: -1, Output: filepath.Join(b.stDir, rule.slug()+".out")}
 	ctx, run, ok := b.startRun(rule)
-	delivered, err := false, errStandingRevoked
+	delivered, err := false, context.Cause(ctx)
 	if ok {
-		delivered, err = b.execStanding(ctx, rule, &o)
+		delivered, err = b.execStanding(ctx, rule, id, &o)
 	}
+	again := !delivered && errors.Is(err, errStandingRestart)
+	if again {
+		b.setValues(rule.Name, id, false)
+		log.Printf("standing %s: stopped before the script got the values; runs again after the restart", rule.Name)
+	} else {
+		b.endOutcome(rule, &o, err)
+	}
+	if ok {
+		b.endRun(rule, run)
+	}
+	if !again {
+		b.reportRun(rule, id, delivered, o)
+	}
+}
+
+// endOutcome writes the outcome of a run that ended with err.
+func (b *Broker) endOutcome(rule standingRule, o *standingOutcome, err error) {
 	o.Finished = b.now()
 	if err != nil {
 		o.Error = err.Error()
 		_ = os.Remove(o.Output) // agents find a report only after a run that worked
 	}
-	if err := writeOutcome(b.stDir, rule.slug()+".json", o); err != nil {
+	if err := writeOutcome(b.stDir, rule.slug()+".json", *o); err != nil {
 		log.Printf("standing %s: %v", rule.Name, err)
 	}
-	if ok {
-		b.endRun(rule, run)
-	}
+}
+
+// reportRun audits and notifies a run that ended; delivered: its script got the values.
+func (b *Broker) reportRun(rule standingRule, id string, delivered bool, o standingOutcome) {
 	r := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: rule.Refs, Reason: "standing rule " + rule.Name},
-		ID: randomID(8), Caller: []string{"opgate (standing rule)", rule.Script}}
+		ID: id, Caller: []string{"opgate (standing rule)", rule.Script}}
 	// the audit tells the three apart: ran fine, ran with the values and failed, never got the values
 	what, event, outcome := "ran, exit "+strconv.Itoa(o.Exit), "granted", standingRan
 	switch {
@@ -692,8 +720,9 @@ func (b *Broker) runStanding(rule standingRule, slot time.Time) {
 		detail += "; " + what
 	}
 	b.audit.Log(r, event, "standing", detail)
+	b.forgetStarted(rule.Name, id)
 	// one activity per rule, day and outcome: its notice and page never call a failed run a use
-	act := b.recordUse("standing|"+rule.Name+"|"+slot.Format(time.DateOnly)+"|"+outcome, Activity{Kind: "standing",
+	act := b.recordUse("standing|"+rule.Name+"|"+o.Scheduled.Format(time.DateOnly)+"|"+outcome, Activity{Kind: "standing",
 		Title: rule.Name, Ref: strings.Join(rule.Refs, ", "), Rule: rule.Name, Outcome: outcome},
 		Use{Time: o.Finished, Agent: "opgate schedule", Command: rule.Script + " (" + what + ")", Folder: filepath.Dir(rule.Script), Chain: r.Caller})
 	if err := b.notify.Used(act, b.activityURL(act.Tag)); err != nil {
@@ -702,10 +731,11 @@ func (b *Broker) runStanding(rule standingRule, slot time.Time) {
 }
 
 // execStanding checks the script, fetches the values and runs the checked bytes with them on stdin. It
-// reports whether the values reached the script. Cancelling run (Revoke) stops it at any step.
-func (b *Broker) execStanding(run context.Context, rule standingRule, o *standingOutcome) (bool, error) {
-	revoked := func(err error) error {
-		if c := context.Cause(run); errors.Is(c, errStandingRevoked) {
+// reports whether the values reached the script. Cancelling run (Revoke, stop) stops it at any step.
+func (b *Broker) execStanding(run context.Context, rule standingRule, id string, o *standingOutcome) (bool, error) {
+	stopped := func(err error) error {
+		// a script that worked just before opgate stopped keeps its report
+		if c := context.Cause(run); errors.Is(c, errStandingRevoked) || c != nil && err != nil {
 			return c
 		}
 		return err
@@ -728,7 +758,7 @@ func (b *Broker) execStanding(run context.Context, rule standingRule, o *standin
 	for _, ref := range rule.Refs {
 		v, err := b.store.Resolve(ctx, ref)
 		if err != nil {
-			return false, revoked(fmt.Errorf("reading %s: %w", ref, err))
+			return false, stopped(fmt.Errorf("reading %s: %w", ref, err))
 		}
 		if strings.ContainsAny(v, "\r\n") {
 			return false, fmt.Errorf("%s has more than one line: not passed on stdin", ref)
@@ -757,23 +787,23 @@ func (b *Broker) execStanding(run context.Context, rule standingRule, o *standin
 	cmd.Stdout = &out      // Stderr stays nil: /dev/null, so no diagnostic can carry a value into a file agents read
 	killGroupOnCancel(cmd) // the script's children too
 	cmd.WaitDelay = 5 * time.Second
-	if err := cmd.Start(); err != nil { // also when Revoke came first: Start checks ctx
+	b.setValues(rule.Name, id, true)    // before the start: a crash right after it must not repeat the run
+	if err := cmd.Start(); err != nil { // also when Revoke or stop came first: Start checks ctx
 		srcW.Close()
-		return false, revoked(err)
+		return false, stopped(err)
 	}
 	src.Close() // the child has its own copy: once it exits, a write it didn't read fails instead of blocking
 	go func() {
 		_, _ = srcW.Write(body) // fails only when the run ended before reading it all: its exit tells
 		srcW.Close()
 	}()
-	err = cmd.Wait()
+	err = stopped(cmd.Wait())
 	if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
 		o.Exit = cmd.ProcessState.ExitCode()
 	}
 	switch {
-	case context.Cause(run) != nil:
-		err = revoked(err)
-	case ctx.Err() != nil:
+	case errors.Is(err, errStandingRevoked) || errors.Is(err, errStandingRestart):
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		err = fmt.Errorf("stopped after %s", standingTimeout)
 	case out.cut:
 		err = fmt.Errorf("output cut at %d bytes", standingMaxOutput)

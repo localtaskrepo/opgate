@@ -115,6 +115,12 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   opgate's secret box; if saving fails, the page and `opgate status` say it holds only until opgate restarts, offer
   Revoke again and opgate keeps trying to save it), and both say so; delete it from the control item to end it for
   good (added again later, it runs). While the secret box can't be read, no rule runs and `opgate status` says so.
+  When opgate restarts (every install does) during a run, it ends the script and its process group. A run that had the
+  values is reported as failed ("opgate restarted during the run": outcome, audit line, notice, no `.out`) and not
+  repeated, as it may have done half its work. One that hadn't got them runs again after the restart, within the 2 h
+  (hourly: until the next run's time); if it can't, it is reported as not run. After a crash or power cut the next
+  start reports the run as failed; after a crash the script may have run on to its end. No run starts for 5 min after
+  a new build got the keychain store, or until the restart.
   `opgate status`, `opgate guide` and `opgate creds` list the rules.
 - **Local vault** (`local://<vault>/<item>/<field>`): secrets that aren't in 1Password, asked for exactly like
   `op://` references (`read`, `run --env`, `run --proxy`, `ssh-add`, env files in `op run`) and approved the same

@@ -196,6 +196,11 @@ type Broker struct {
 	stBox        blobStore            // the secret box (nil: stLast in memory only)
 	stRuns       sync.WaitGroup
 	stActive     map[string]*standingRun // rule name -> its run in progress, guarded by mu (Revoke stops it)
+	stSave       sync.Mutex              // held while stLast or stStarted is changed and saved, or the box is handed over
+	stStarted    map[string]startedRun   // rule name -> its run without an audit line yet, kept in stBox (standingrestart.go)
+	stAgain      map[string]bool         // the rules in stStarted whose run a restart stopped before the script had the values
+	stRecovered  bool                    // stStarted was read from stBox
+	stHold       time.Time               // no run starts before this (handoverHold)
 	stVersion    map[string]string       // rule name -> the version of its last run, guarded by mu (Revoke pauses it)
 	saMu         sync.Mutex              // the scripts that get "same again" without a session (sameagain.go)
 	saCache      *sameAgainList          // nil: read the field again
@@ -605,10 +610,7 @@ func (b *Broker) finish(r *Request, res Result) {
 				res = Result{Status: "error", Error: fmt.Sprintf("storing %s: %v", r.Refs[0], err)}
 			}
 		case KindHandover:
-			m, err := b.kcSnapshot()
-			if err == nil && len(m) == 0 {
-				err = errors.New("the keychain store is empty")
-			}
+			m, err := b.handoverSnapshot()
 			if err != nil {
 				res = Result{Status: "error", Error: fmt.Sprintf("reading the keychain store: %v", err)}
 				break
