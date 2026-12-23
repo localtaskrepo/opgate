@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -213,4 +214,24 @@ func TestDumpVault(t *testing.T) {
 	os.WriteFile(out+"-vault-request.html", inline(req), 0o644)
 	_, hist := e.getPage("/", cookies...) // the history lists the vault changes
 	os.WriteFile(out+"-vault-history.html", inline(hist), 0o644)
+}
+
+// TestDumpUnsavedKeyRevoke writes the activity page and the overview after a key's revoke that couldn't be saved to
+// $OPGATE_DUMP-keyrevoke.html and $OPGATE_DUMP-keyrevoke-overview.html.
+func TestDumpUnsavedKeyRevoke(t *testing.T) {
+	out := os.Getenv("OPGATE_DUMP")
+	if out == "" {
+		t.Skip("set OPGATE_DUMP")
+	}
+	box := &saveFailBox{memBlobs: &memBlobs{}}
+	e, a, ref, _, tag := revokedKeyIn(t, box)
+	e.restore(a, ref)
+	box.err = errors.New("the keychain is locked")
+	e.post("/u/"+tag+"/revoke", nil) // answers 400: not saved
+	css, _ := web.ReadFile("web/app.css")
+	for name, u := range map[string]string{"keyrevoke": "/u/" + tag, "keyrevoke-overview": "/"} {
+		_, page := e.getPage(u)
+		page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)
+		os.WriteFile(out+"-"+name+".html", []byte(page), 0o644)
+	}
 }

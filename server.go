@@ -314,12 +314,8 @@ func (b *Broker) handler() http.Handler {
 		}
 		if a.Kind == "standing" {
 			d.RevokeNote = standingRevokedNote
-			if a.Revoked {
-				b.mu.Lock()
-				d.Unkept = b.revokeUnkeptLocked(a.Rule) // the same state as `opgate status`, also after the tick saved it
-				b.mu.Unlock()
-			}
 		}
+		d.Unkept = b.unkept(a)
 		if !a.Until.IsZero() {
 			d.Until = a.Until.Local().Format("15:04")
 		}
@@ -334,13 +330,7 @@ func (b *Broker) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /u/{tag}/state", func(w http.ResponseWriter, req *http.Request) {
 		a, locked, ok := b.activityFor(req, req.PathValue("tag"))
-		unkept := ""
-		if a.Kind == "standing" && a.Revoked {
-			b.mu.Lock()
-			unkept = b.revokeUnkeptLocked(a.Rule)
-			b.mu.Unlock()
-		}
-		writeJSON(w, map[string]any{"found": ok, "count": a.Count, "revoked": a.Revoked, "unkept": unkept, "locked": locked}, nil)
+		writeJSON(w, map[string]any{"found": ok, "count": a.Count, "revoked": a.Revoked, "unkept": b.unkept(a), "locked": locked}, nil)
 	})
 	mux.HandleFunc("POST /u/{tag}/revoke", func(w http.ResponseWriter, req *http.Request) {
 		_, n, err := b.Revoke(req.PathValue("tag"), false)
@@ -419,7 +409,7 @@ type activityData struct {
 	A                    Activity
 	Go, KindLabel, Until string
 	RevokeNote           string // kind standing: what Revoke does and how long it lasts
-	Unkept               string // kind standing: why the revoke isn't saved for after a restart; Revoke again
+	Unkept               string // kinds standing, daily: why the revoke isn't saved for after a restart; Revoke again
 	Done                 string // what each counted entry was: "Used", or a standing run's outcome
 }
 
@@ -512,24 +502,40 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 }
 
 // autoload loads the keys listed in the control item's "autoload" field (one op:// reference per line) without an
-// approval: the owner chose these to be used freely (for example the git signing key).
-func (b *Broker) autoload(ctx context.Context) {
+// approval: the owner chose these to be used freely (for example the git signing key). Keys revoked on the phone stay
+// off. It reports whether a start is done with it: a key is loaded, or all listed ones are revoked.
+func (b *Broker) autoload(ctx context.Context) bool {
+	if err := b.loadRevokedKeys(); err != nil { // before the field: the overview offers them even if that read fails
+		if !secretBoxLockedErr(err) { // logged once already
+			log.Printf("autoload: no key loaded: %v", err)
+		}
+		return false
+	}
+	b.mu.Lock()
+	last := b.revokes
+	b.mu.Unlock()
 	raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/autoload")
 	if err != nil {
 		if !secretBoxLockedErr(err) { // logged once already
 			log.Printf("autoload: %v", err)
 		}
-		return
+		return false
 	}
-	for _, ref := range fieldLines(raw) {
+	refs := fieldLines(raw)
+	b.retireRevokedKeys(refs, last)
+	b.retryRevokedKeys()
+	loaded, off := 0, 0
+	for _, ref := range refs {
 		b.mu.Lock()
 		revoked := b.revokedRefs[ref] != 0
 		b.mu.Unlock()
 		if revoked {
-			log.Printf("autoload %s: revoked on the phone; load it again from its activity page", ref)
+			log.Printf("autoload %s: revoked on the phone; load it again from the overview", ref)
+			off++
 			continue
 		}
 		if b.keys.HasRef(ref) {
+			loaded++
 			continue
 		}
 		if err := b.loadAutoKey(ctx, ref, 0); err != nil {
@@ -537,8 +543,10 @@ func (b *Broker) autoload(ctx context.Context) {
 			continue
 		}
 		log.Printf("autoload: loaded %s", ref)
+		loaded++
 		b.changes.publish()
 	}
+	return loaded > 0 || off > 0 && off == len(refs)
 }
 
 // loadAutoKey loads an autoloaded key and only then ends its revoke (its number in revokedRefs; 0: not revoked).
@@ -598,19 +606,21 @@ func serve() error {
 	go func() {
 		// the keychain or 1Password may not be reachable right after login: retry until a key is loaded
 		wait := 30 * time.Second
-		for len(keys.Keys()) == 0 {
+		for {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			b.autoload(ctx)
+			done := b.autoload(ctx)
 			cancel()
-			if len(keys.Keys()) == 0 {
-				if secretBoxLocked() != nil {
-					wait = 30 * time.Second // load the keys soon after the Mac is unlocked
-				}
-				time.Sleep(wait)
-				wait = min(2*wait, 10*time.Minute)
+			if done {
+				return
 			}
+			if secretBoxLocked() != nil {
+				wait = 30 * time.Second // load the keys soon after the Mac is unlocked
+			}
+			time.Sleep(wait)
+			wait = min(2*wait, 10*time.Minute)
 		}
 	}()
+	go b.retryRevokedKeysLoop()
 	errc := make(chan error, 3)
 	go func() { errc <- keys.Serve(cfg.AgentSocket) }()
 	go func() { errc <- b.serveSocket(cfg.Socket) }()

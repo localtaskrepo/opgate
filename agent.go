@@ -123,7 +123,7 @@ func (a *Agent) LoadedRef(ref string) (LoadedKey, bool) {
 	return LoadedKey{}, false
 }
 
-// Remove unloads one of opgate's keys (revoked on the phone). An autoloaded key comes back with `opgate reload`.
+// Remove unloads one of opgate's keys (revoked on the phone). Revoke keeps `opgate reload` and a restart from loading an autoloaded key again.
 func (a *Agent) Remove(fp string) {
 	keys, _ := a.own.List()
 	for _, k := range keys {

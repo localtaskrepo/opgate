@@ -117,7 +117,12 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   stored is refused before anyone is asked.
 - **Activity and revoking.** Every use of a grant or key updates one notice. Revoke on the notice or page ends a
   grant, unloads a key or closes a `run --proxy` listener; the overview page lists open requests, live grants,
-  proxied commands and loaded keys, and, after the passkey unlock, the history.
+  proxied commands and loaded keys, and, after the passkey unlock, the history. A revoked autoloaded key stays off,
+  also across restarts, until the owner loads it again from the overview with the passkey (then it also loads at the
+  next start) or takes its reference out of `autoload` (added again later, it loads). The revoke is kept in opgate's
+  secret box: until opgate has read that after a start, it loads no autoloaded key and tries again. If saving a
+  revoke fails, the pages say it holds only until opgate restarts and offer Revoke again; opgate keeps trying to
+  save it.
 - **Credential map** (optional, `opgate creds`): checks a registry of credentials (where stored, who uses them,
   expiry, last use; no values) and shows it on the overview (below).
 - **Project names** on the page and in notices: the repository's lotar `ui.name` and icon (`.tasks/config.yml`)

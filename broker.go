@@ -142,19 +142,21 @@ type Broker struct {
 	recent  []time.Time
 	grants  map[string]*grant // "approve for 30 min": grant key -> grant
 
-	activity     map[string]*Activity // uses after an approval, by internal key (activity.go)
-	activityTags map[string]string    // random tag (page, notifications) -> internal key
-	revokedRefs  map[string]int       // autoloaded keys revoked on the phone, each with its revoke's number: not loaded again by reload
-	revokes      int                  // the last number given in revokedRefs
-	revokedRules map[string]string    // standing rules revoked on the phone: name -> the version revoked (standing.go)
-	revokedAt    map[string]uint64    // the read of the field that revokedRules' version came from (revokePending: not yet)
-	revokedRead  bool                 // revokedRules was read from the secret box (stBox)
-	revokedDirty bool                 // revokedRules changed since it was saved
-	revokedSave  sync.Mutex           // one save of revokedRules at a time
-	revokedKept  map[string]string    // what the secret box holds of revokedRules (read or last saved)
-	revokedErr   string               // why the last save of revokedRules failed ("": it worked)
-	ended        map[string]ended     // decided requests' outcomes for pages still showing them (events.go)
-	changes      changes              // wakes open pages (events.go)
+	activity        map[string]*Activity // uses after an approval, by internal key (activity.go)
+	activityTags    map[string]string    // random tag (page, notifications) -> internal key
+	revokedRefs     map[string]int       // autoloaded keys revoked on the phone, each with its revoke's number: not loaded again by reload or a restart
+	revokes         int                  // the last number given in revokedRefs
+	revokedRefsKept map[string]bool      // what the secret box holds of revokedRefs; nil: not read yet (revokedkeys.go)
+	revokedRefsErr  string               // why the last save of revokedRefs failed ("": it worked)
+	revokedRules    map[string]string    // standing rules revoked on the phone: name -> the version revoked (standing.go)
+	revokedAt       map[string]uint64    // the read of the field that revokedRules' version came from (revokePending: not yet)
+	revokedRead     bool                 // revokedRules was read from the secret box (stBox)
+	revokedDirty    bool                 // revokedRules changed since it was saved
+	revokedSave     sync.Mutex           // one save of revokedRules or revokedRefs at a time
+	revokedKept     map[string]string    // what the secret box holds of revokedRules (read or last saved)
+	revokedErr      string               // why the last save of revokedRules failed ("": it worked)
+	ended           map[string]ended     // decided requests' outcomes for pages still showing them (events.go)
+	changes         changes              // wakes open pages (events.go)
 
 	unlocks map[string]pendingUnlock // passkey checks for the overview's credential details (dashboard.go)
 
@@ -552,7 +554,9 @@ func (b *Broker) finish(r *Request, res Result) {
 			b.mu.Unlock()
 			if err := b.loadAutoKey(ctx, r.Refs[0], revoke); err != nil {
 				res = Result{Status: "error", Error: fmt.Sprintf("loading %s: %v", r.Refs[0], err)}
+				break
 			}
+			b.retryRevokedKeys() // the key is loaded; until this is saved, a restart leaves it off
 		case KindSSH:
 			key, err := b.store.Resolve(ctx, r.Refs[0])
 			if err == nil {

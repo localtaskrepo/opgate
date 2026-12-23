@@ -53,7 +53,7 @@
       {{if eq .A.Kind "key"}}<button class="btn deny" id="stop"><span class="spin"></span><span>Revoke + stop</span></button>{{end}}
       <button class="btn deny revoke" id="revoke"><span class="spin"></span><span>Revoke</span></button>
     </div>
-    {{if eq .A.Kind "daily"}}<p class="note" style="margin:8px 2px 0;font-size:13px">Whatever uses this key (git signing, ssh) stops until you load it again here (with your passkey).</p>{{end}}
+    {{if and (eq .A.Kind "daily") (not .Unkept)}}<p class="note" style="margin:8px 2px 0;font-size:13px">Whatever uses this key (git signing, ssh) stops until you load it again here (with your passkey).</p>{{end}}
     {{if and .RevokeNote (not .Unkept)}}<p class="note" style="margin:8px 2px 0;font-size:13px">{{.RevokeNote}}</p>{{end}}
     <div id="msg2"></div>
   </div></div>{{else if eq .A.Kind "daily"}}<div class="bar" id="bar"><div class="inner">

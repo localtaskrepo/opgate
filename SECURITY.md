@@ -65,7 +65,13 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 
 - **Autoloaded ssh keys** (the control item's `autoload`) sign for any process of the user, agents included, without
   asking. Every use is in the audit log (for 90 days) and in a daily notice. List only keys whose use you accept
-  unattended (for example git signing).
+  unattended (for example git signing). Revoke unloads the key and keeps it off, also across restarts, until the
+  owner loads it again with the passkey or takes its reference out of `autoload` (only after the field was read: a
+  failed read keeps the revoke); a changed reference counts as a new one. The revoke is kept in the secret box, so no
+  file agents can write brings the key back; until opgate has read the box after a start, it loads no autoloaded key.
+  If saving the revoke fails, the pages say it holds only until opgate restarts and offer Revoke again; opgate retries
+  the save every 30 seconds. If saving a key's return fails, the key works now but is off after a restart until that
+  save works.
 - **Proxied requests** (`run --proxy`): once approved, every HTTPS request the command sends to an approved host
   and port (443 unless the host names one) gets the value in the approved headers, without asking again; other hosts
   and ports get a tunnel and see only the placeholder. When the command exits, the owner revokes it or the duration

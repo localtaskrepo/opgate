@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -433,6 +434,9 @@ func pageSig(d dashData) string {
 	fmt.Fprintln(h, d.Unlocked)
 	for _, a := range d.Attention {
 		fmt.Fprintln(h, a.Level, a.Title, a.When, a.Dismiss)
+		if a.Restore != "" { // its text says whether the revoke is saved
+			fmt.Fprintln(h, a.Text)
+		}
 	}
 	for _, a := range d.Active {
 		if a.Daily { // its use count changes with every git command
@@ -464,15 +468,14 @@ func (b *Broker) attentionNow(d *dashData, now time.Time) {
 		d.Attention = append(d.Attention, it)
 	}
 	b.mu.Lock()
-	var revoked []string
-	for ref := range b.revokedRefs {
-		revoked = append(revoked, ref)
-	}
-	b.mu.Unlock()
-	slices.Sort(revoked)
-	for _, ref := range revoked {
-		d.Attention = append(d.Attention, attnItem{Level: "bad", Title: capitalize(friendlyItem(ref)) + " is revoked",
-			Text: "Whatever uses it (git signing, ssh) stays off until you load it again (passkey).", Restore: ref})
+	defer b.mu.Unlock()
+	for _, ref := range slices.Sorted(maps.Keys(b.revokedRefs)) {
+		it := attnItem{Level: "bad", Title: capitalize(friendlyItem(ref)) + " is revoked", Restore: ref,
+			Text: "Whatever uses it (git signing, ssh) stays off until you load it again (passkey)."}
+		if why := b.keyRevokeUnkeptLocked(ref); why != "" {
+			it.Text = "Revoked until opgate restarts only: " + why + ". opgate keeps trying to save it."
+		}
+		d.Attention = append(d.Attention, it)
 	}
 }
 

@@ -303,14 +303,30 @@ func TestRevokedAutoloadKeyNeedsThePasskey(t *testing.T) {
 	}
 }
 
+// testKeyPEM is a new ssh private key.
+func testKeyPEM(t *testing.T) string {
+	t.Helper()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	block, err := ssh.MarshalPrivateKey(priv, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(block))
+}
+
 // revokedKey is an env with an enrolled passkey and an autoloaded key revoked on the phone; tag is its activity.
 func revokedKey(t *testing.T) (e *env, a *authenticator, ref, pemKey, tag string) {
 	t.Helper()
+	return revokedKeyIn(t, &memBlobs{})
+}
+
+// revokedKeyIn is revokedKey with the revoke saved in box.
+func revokedKeyIn(t *testing.T, box blobStore) (e *env, a *authenticator, ref, pemKey, tag string) {
+	t.Helper()
 	e, a = newEnv(t), newAuthenticator("approve.example")
+	e.b.stBox = box
 	e.enroll(a)
-	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	block, _ := ssh.MarshalPrivateKey(priv, "agent")
-	ref, pemKey = "op://Agents/opgate build key/private key", string(pem.EncodeToMemory(block))
+	ref, pemKey = "op://Agents/opgate build key/private key", testKeyPEM(t)
 	e.store.set(ref, pemKey)
 	e.store.set("op://Agents/opgate/autoload", ref)
 	e.b.autoload(context.Background())

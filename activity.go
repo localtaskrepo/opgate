@@ -197,7 +197,8 @@ func (b *Broker) activityFor(req *http.Request, tag string) (a Activity, locked,
 func (b *Broker) activityURL(tag string) string { return b.cfg.PublicURL + "/u/" + tag }
 
 // Revoke ends what the activity allows; stop also ends running ssh sessions that used the key.
-// A standing rule's revoke is kept in the secret box; if that fails, it holds until opgate restarts and Revoke says so.
+// The revoke of a standing rule or an autoloaded key is kept in the secret box; if that fails, it holds until opgate
+// restarts and Revoke says so.
 func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 	b.mu.Lock()
 	a := b.activity[b.activityTags[tag]]
@@ -207,8 +208,7 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 	}
 	a.Revoked = true
 	if a.Kind == "daily" { // an autoloaded key stays unloaded until the owner restores it with a passkey
-		b.revokes++
-		b.revokedRefs[a.Ref] = b.revokes
+		b.revokeKeyLocked(a.Ref)
 	}
 	var run *standingRun
 	if a.Kind == "standing" { // until the owner changes the rule; for good: delete it from the control item
@@ -264,9 +264,12 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 			b.revokedErr = keepErr.Error() // the page offers Revoke again; the tick saves it once the box works
 			b.mu.Unlock()
 		}
-		if keepErr != nil {
-			keepErr = fmt.Errorf("revoked only until opgate restarts (%w); revoke again", keepErr)
-		}
+	}
+	if c.Kind == "daily" {
+		keepErr = b.saveRevokedKeys()
+	}
+	if keepErr != nil {
+		keepErr = fmt.Errorf("revoked only until opgate restarts (%w); revoke again", keepErr)
 	}
 	r := &Request{RequestIn: RequestIn{Kind: KindSecrets, Refs: []string{c.Ref}, Reason: "revoked on the phone"}, ID: tag}
 	detail := fmt.Sprintf("%s, stopped %d processes", c.Kind, stopped)
