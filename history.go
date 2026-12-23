@@ -110,7 +110,7 @@ func (v *auditView) addItem(l auditLine, agent string) {
 		if it := v.pending[l.ID]; it != nil {
 			delete(v.pending, l.ID)
 			it.Status, it.By = l.Event, l.By
-			if l.Event == "error" && strings.Contains(l.Detail, "client went away") {
+			if l.Event == "error" && unanswered(l.Detail) {
 				it.Status = "cancelled"
 			}
 			if d, ok := strings.CutPrefix(l.Detail, "loaded for "); ok && l.Kind == KindSSH {

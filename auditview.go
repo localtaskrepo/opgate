@@ -43,7 +43,7 @@ type auditFact struct {
 	Names            []string // the items used (itemNames)
 	Detail           string   // error and scheduled runs only
 	Title            string   // error only: what was asked for
-	ClientWentAway   bool
+	Unanswered       bool
 	ScheduledRefused bool // a scheduled run that never got its values
 }
 
@@ -119,6 +119,11 @@ func (v *auditView) add(line []byte) bool {
 	return true
 }
 
+// unanswered: an error's detail that says the request ended before the owner decided, so nothing failed.
+func unanswered(detail string) bool {
+	return strings.Contains(detail, "client went away") || detail == restartedDetail
+}
+
 func (v *auditView) addFact(l auditLine, agent string) {
 	if l.Kind == KindEnroll {
 		return
@@ -131,7 +136,7 @@ func (v *auditView) addFact(l auditLine, agent string) {
 	case l.By == "standing":
 		fact.Detail, fact.ScheduledRefused = l.Detail, l.Event == "error"
 	case l.Event == "error":
-		fact.Detail, fact.ClientWentAway, fact.Title = l.Detail, strings.Contains(l.Detail, "client went away"), "a request"
+		fact.Detail, fact.Unanswered, fact.Title = l.Detail, unanswered(l.Detail), "a request"
 		if len(l.Refs) > 0 && (l.Kind == KindSecrets || l.Kind == KindSSH || l.Kind == KindRestore || l.Kind == KindStore) {
 			fact.Title = pageTitle(&Request{RequestIn: RequestIn{Kind: l.Kind, Refs: l.Refs}})
 		}

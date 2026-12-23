@@ -687,7 +687,7 @@ func (b *Broker) auditFacts(now time.Time, dismissed map[string]time.Time) (stat
 				uses = true
 			}
 		case "error":
-			if l.ClientWentAway {
+			if l.Unanswered {
 				st.Cancelled++
 				continue
 			}

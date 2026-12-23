@@ -210,8 +210,9 @@ func request(in RequestIn, note string) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer c.Close()
-	return requestOn(c, in, note)
+	res, c, err := requestAgain(c, in, note)
+	c.Close()
+	return res, err
 }
 
 // requestOn is request on an open connection (run --proxy keeps it open while the command runs).
@@ -241,7 +242,11 @@ func requestOn(c net.Conn, in RequestIn, note string) (*Result, error) {
 			}
 		case "result":
 			if m.Result.Status != "approved" {
-				return nil, fmt.Errorf("%s: %s", m.Result.Status, m.Result.Error)
+				err := fmt.Errorf("%s: %s", m.Result.Status, m.Result.Error)
+				if m.Result.Again > 0 {
+					return nil, askAgain{m.Result.Again, err.Error()}
+				}
+				return nil, err
 			}
 			return m.Result, nil
 		}

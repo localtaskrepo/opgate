@@ -227,8 +227,11 @@ At the Mac, signed in as the user opgate runs for:
 3. **Build and install:** `./install.sh`. It runs the tests, builds `~/.local/bin/opgate` with the values from
    `install.env`, signs it with that identity, installs the `op` wrapper (`~/.local/opgate/bin`, put it first on
    `PATH`) and the launch agents `<OPGATE_ID>` and, with a registry, `<OPGATE_ID>-creds` (from the templates `opgate.plist` and
-   `opgate-creds.plist`), and starts opgate. Run it again for every upgrade. Before installing, the new build gets
-   a keychain item of its own: `opgate handover` asks the running opgate for its keychain store, the
+   `opgate-creds.plist`), and starts opgate. Run it again for every upgrade. Requests that wait for approval when
+   opgate restarts end with an outcome in the audit log ("opgate restarted before a decision"), and their commands
+   ask the new build again by themselves, for the rest of their wait: you get a new push.
+
+   Before installing, the new build gets a keychain item of its own: `opgate handover` asks the running opgate for its keychain store, the
    owner approves that with the passkey on the phone, and the new build writes it into its own item, which it
    reads without a prompt. With no running opgate that can hand over, it reads the running build's item instead
    (`opgate keychain-check`, prompt below) and keeps a copy. Either way it then reads its own item from a new

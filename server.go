@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -119,9 +120,16 @@ func (b *Broker) handleClient(c net.Conn) {
 		send(clientMsg{Event: "result", Result: &Result{Status: "error", Error: "opgate is " + err.Error()}})
 		return
 	}
+	b.working(1)
+	answered := sync.OnceFunc(func() { b.working(-1) })
+	defer answered()
 	r, err := b.SubmitProcs(in, peerProcs(c))
 	if err != nil {
-		send(clientMsg{Event: "result", Result: &Result{Status: "error", Error: err.Error()}})
+		res := Result{Status: "error", Error: err.Error()}
+		if errors.Is(err, errStopping) && in.Kind != KindHandover {
+			res.Again = b.waitFor(in.Wait)
+		}
+		send(clientMsg{Event: "result", Result: &res})
 		return
 	}
 	send(clientMsg{Event: "pending", ID: r.ID, URL: b.URL(r), Summary: summary(r), Warning: r.Warning,
@@ -136,6 +144,7 @@ func (b *Broker) handleClient(c net.Conn) {
 	}()
 	res := b.Wait(ctx, r)
 	send(clientMsg{Event: "result", ID: r.ID, Result: &res})
+	answered()
 	if res.Proxy != nil { // the proxied command runs while the client stays connected
 		<-ctx.Done()
 		b.stopProxy(res.Proxy.token, "the command ended")
@@ -640,7 +649,9 @@ func serve() error {
 	}()
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
-	return serveUntil(errc, sig)
+	err = serveUntil(errc, sig)
+	b.stop()
+	return err
 }
 
 // serveUntil returns the first server error, or nil once launchd stops the service (SIGTERM on bootout and

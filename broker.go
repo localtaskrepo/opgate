@@ -78,7 +78,8 @@ type Result struct {
 	Proxy   *ProxyGrant       `json:"proxy,omitempty"`   // a proxied request: placeholders instead of Secrets
 	By      string            `json:"-"`                 // approving passkey
 	Grant   time.Duration     `json:"-"`
-	TTL     time.Duration     `json:"-"` // ssh: the duration the owner picked (0: the agent's)
+	TTL     time.Duration     `json:"-"`               // ssh: the duration the owner picked (0: the agent's)
+	Again   time.Duration     `json:"again,omitempty"` // opgate restarts: ask again, with this much of the wait left (stop.go)
 }
 
 // SecretStore resolves references: op:// (the 1Password service account), local:// (the local vault).
@@ -146,10 +147,12 @@ type Broker struct {
 	vault      *localStore                       // the local vault's page (vaultpage.go); nil: no page
 	creator    *itemCreator                      // opgate store (newitem.go); nil: store requests are refused
 
-	mu      sync.Mutex
-	pending map[string]*Request
-	recent  []time.Time
-	grants  map[string]*grant // "approve for 30 min": grant key -> grant
+	mu       sync.Mutex
+	pending  map[string]*Request
+	stopping bool // no new requests (stop.go)
+	busy     int  // decisions and answers in progress, which stop waits for
+	recent   []time.Time
+	grants   map[string]*grant // "approve for 30 min": grant key -> grant
 
 	activity        map[string]*Activity // uses after an approval, by internal key (activity.go)
 	activityTags    map[string]string    // random tag (page, notifications) -> internal key
@@ -408,6 +411,10 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 	}
 
 	b.mu.Lock()
+	if b.stopping {
+		b.mu.Unlock()
+		return nil, errStopping
+	}
 	cut := now.Add(-time.Hour)
 	b.recent = slices.DeleteFunc(b.recent, func(t time.Time) bool { return t.Before(cut) })
 	if len(b.recent) >= b.cfg.MaxPerHour {
@@ -495,6 +502,8 @@ func (b *Broker) decide(r *Request, res Result) bool {
 		return false
 	}
 	delete(b.pending, r.ID)
+	b.busy++
+	defer b.working(-1)
 	if r.timer != nil {
 		r.timer.Stop()
 	}
