@@ -513,6 +513,7 @@ func TestHostAndOriginChecks(t *testing.T) {
 	req = httptest.NewRequest("POST", "/r/"+r.ID+"/deny", nil)
 	req.RemoteAddr, req.Host = "127.0.0.1:1", "approve.example"
 	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("Sec-Fetch-Site", "same-origin") // a foreign Origin wins
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code == 200 || e.b.get(r.ID) == nil {

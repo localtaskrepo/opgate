@@ -66,8 +66,9 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
 - **Pushes carry only links** (end-to-end encrypted Web Push, RFC 8291). Anyone who could send one still can't
   approve. On a desktop, the passkey prompt starts by itself only with the one-time token from opgate's own push.
 - **The page** answers only its own host name and localhost, from localhost or the configured proxy addresses,
-  refuses POSTs from any origin but its own pages (one without Origin only when the browser marks it same-origin)
-  and sends a strict Content-Security-Policy.
+  refuses POSTs from any origin but its own pages and sends a strict Content-Security-Policy. A POST without an
+  `Origin` header passes only when `Sec-Fetch-Site` is `same-origin`; when both are sent, `Origin` decides, so a
+  foreign one is refused whatever `Sec-Fetch-Site` says.
 - **Unlocking** the history, the past uses of what ended and the credential details (also needed to dismiss a past
   failure), changing notification settings and storing, replacing or deleting local vault values use the same
   passkeys (10 minutes, an HttpOnly, Secure, SameSite=Strict cookie held in memory) and are audited.

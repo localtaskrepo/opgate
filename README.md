@@ -226,8 +226,8 @@ grants and keys. All of that arrives from the proxy's address, so opgate can't t
 
 
 - The proxy forwards to port 8742 on the Mac and keeps the `Host` header: opgate answers only its own host name and
-  localhost (no DNS rebinding) and refuses POSTs from other origins, and one without an Origin header unless the
-  browser marks it same-origin.
+  localhost (no DNS rebinding) and refuses POSTs from other origins. A POST without an `Origin` header passes only
+  when `Sec-Fetch-Site` is `same-origin`, so the proxy passes both headers through unchanged.
 - Set `OPGATE_PUBLIC_URL=https://opgate.example.net`, `OPGATE_RP_ID=opgate.example.net` and
   `OPGATE_ALLOW_FROM=<the proxy's address>`: opgate then listens on all interfaces but answers only localhost and
   these addresses. Without `OPGATE_ALLOW_FROM` it listens on `127.0.0.1` only.
