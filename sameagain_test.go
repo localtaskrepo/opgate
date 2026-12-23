@@ -110,6 +110,29 @@ func TestSameAgainForAListedScript(t *testing.T) {
 	}
 }
 
+// The hourly limit is for requests that would ask the owner; a running grant still covers its own.
+func TestSameAgainAtTheHourlyLimit(t *testing.T) {
+	e, a, script := jobEnv(t)
+	e.store.set(sameAgainRef, script)
+	job := jobChain(900, script, "/w")
+	e.grantJob(a, job)
+	e.b.cfg.MaxPerHour = len(e.b.recent)
+
+	again := e.submit(cfReq, job)
+	if res := e.b.Wait(context.Background(), again); res.Status != "approved" || res.By != "grant" {
+		t.Fatalf("the grant didn't cover the request: %+v", res)
+	}
+	if _, err := e.b.SubmitProcs(cfReq, jobChain(950, script+" other", "/w")); err == nil {
+		t.Error("a request without a grant got past the limit")
+	}
+	for _, g := range e.b.grants {
+		g.Until = e.b.now()
+	}
+	if _, err := e.b.SubmitProcs(cfReq, job); err == nil {
+		t.Error("an expired grant got past the limit")
+	}
+}
+
 // A session's grant never covers the job without one, even for a listed script.
 func TestSameAgainKeepsSessionsApart(t *testing.T) {
 	e, a, script := jobEnv(t)

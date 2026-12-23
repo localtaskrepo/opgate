@@ -371,7 +371,8 @@ func (b *Broker) Submit(in RequestIn, caller []string) (*Request, error) {
 	return b.SubmitProcs(in, procsFromArgs(caller))
 }
 
-// SubmitProcs registers a request and notifies the phone. A request covered by a live grant is approved at once.
+// SubmitProcs registers a request and notifies the phone. A request covered by a live grant is approved at once;
+// the hourly limit holds only for requests that ask the owner.
 func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 	if err := b.validate(&in); err != nil {
 		return nil, err
@@ -423,12 +424,6 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 		b.mu.Unlock()
 		return nil, errStopping
 	}
-	cut := now.Add(-time.Hour)
-	b.recent = slices.DeleteFunc(b.recent, func(t time.Time) bool { return t.Before(cut) })
-	if len(b.recent) >= b.cfg.MaxPerHour {
-		b.mu.Unlock()
-		return nil, fmt.Errorf("more than %d requests in the last hour", b.cfg.MaxPerHour)
-	}
 	if in.Kind != KindEnroll {
 		for k, g := range b.grants { // forget expired grants
 			if timeLeft(now, g.Until) <= 0 {
@@ -460,6 +455,12 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 			}
 			return r, nil
 		}
+	}
+	cut := now.Add(-time.Hour)
+	b.recent = slices.DeleteFunc(b.recent, func(t time.Time) bool { return t.Before(cut) })
+	if len(b.recent) >= b.cfg.MaxPerHour {
+		b.mu.Unlock()
+		return nil, fmt.Errorf("more than %d requests in the last hour", b.cfg.MaxPerHour)
 	}
 	b.recent = append(b.recent, now)
 	b.pending[r.ID] = r
