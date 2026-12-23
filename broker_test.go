@@ -67,6 +67,12 @@ func (f *fakeStore) Resolve(_ context.Context, ref string) (string, error) {
 
 func (f *fakeStore) set(ref, v string) { f.mu.Lock(); f.v[ref] = v; f.mu.Unlock() }
 
+// HasRef reports whether a key from ref is loaded (and not expired).
+func (a *Agent) HasRef(ref string) bool {
+	_, ok := a.LoadedRef(ref)
+	return ok
+}
+
 type fakeNotify struct {
 	mu    sync.Mutex
 	asked []string

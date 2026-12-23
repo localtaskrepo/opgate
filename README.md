@@ -71,7 +71,8 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   owner's own sessions (a process chain through a terminal app or sshd, `OPGATE_OWNER_ROOTS`); recognised agents and
   detached processes only get opgate's keys (an agent opgate doesn't recognise, started in a terminal, counts as the
   owner's session, see [SECURITY.md](SECURITY.md)). Keys listed in the control item's `autoload` field load at
-  start without approval (for example a key for git signing, `ssh-sign` is the `gpg.ssh.program` for it).
+  start without approval (for example a key for git signing, `ssh-sign` is the `gpg.ssh.program` for it); one that
+  can't be read then is tried again, at most 10 minutes apart, until it loads.
 - **Host limits.** `ssh-add --host <name>` resolves the host like ssh (`ssh -G`: alias, `HostKeyAlias`, port) and
   takes its keys from known_hosts; a host that isn't there is refused before anyone is asked. The push and the page
   show the host and its key fingerprints. ssh (OpenSSH 8.9+) tells the agent which host key each connection

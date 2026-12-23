@@ -149,12 +149,6 @@ func (a *Agent) EndApproval(fp string, until time.Time) {
 	a.keepLocked(fp, func(m *keyMeta) bool { return !m.Until.Equal(until) })
 }
 
-// HasRef reports whether a key from ref is loaded (and not expired).
-func (a *Agent) HasRef(ref string) bool {
-	_, ok := a.LoadedRef(ref)
-	return ok
-}
-
 // LoadedKey is one approval of a key that is loaded now, or its autoload.
 type LoadedKey struct {
 	FP string

@@ -523,11 +523,40 @@ func writeJSONStatus(w http.ResponseWriter, code int, v any) {
 
 // autoload loads the keys listed in the control item's "autoload" field (one op:// reference per line) without an
 // approval: the owner chose these to be used freely (for example the git signing key). Keys revoked on the phone stay
-// off. It reports whether a start is done with it: a key is loaded, or all listed ones are revoked.
-func (b *Broker) autoload(ctx context.Context) bool {
+// off. It reports whether a start is done with it: every listed key is loaded or revoked.
+func (b *Broker) autoload(ctx context.Context) bool { return b.autoloadRound(ctx, log.Printf) }
+
+// autoloadLoop repeats autoload after a start until it is done: the keychain or 1Password may not be reachable right
+// after login, or only some of the keys. It logs each message once, however often a key fails the same way.
+func (b *Broker) autoloadLoop() {
+	logged := map[string]bool{}
+	logOnce := func(format string, args ...any) {
+		if msg := fmt.Sprintf(format, args...); !logged[msg] {
+			logged[msg] = true
+			log.Print(msg)
+		}
+	}
+	wait := 30 * time.Second
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		done := b.autoloadRound(ctx, logOnce)
+		cancel()
+		if done {
+			return
+		}
+		if secretBoxLocked() != nil && len(b.keys.Loaded()) == 0 {
+			wait = 30 * time.Second // load the keys soon after the Mac is unlocked; with one loaded, the lock isn't why
+		}
+		time.Sleep(wait)
+		wait = min(2*wait, 10*time.Minute)
+	}
+}
+
+// autoloadRound is one autoload, with logf for its messages.
+func (b *Broker) autoloadRound(ctx context.Context, logf func(format string, args ...any)) bool {
 	if err := b.loadRevokedKeys(); err != nil { // before the field: the overview offers them even if that read fails
 		if !secretBoxLockedErr(err) { // logged once already
-			log.Printf("autoload: no key loaded: %v", err)
+			logf("autoload: no key loaded: %v", err)
 		}
 		return false
 	}
@@ -537,36 +566,36 @@ func (b *Broker) autoload(ctx context.Context) bool {
 	raw, err := b.store.Resolve(ctx, b.cfg.ControlItem+"/autoload")
 	if err != nil {
 		if !secretBoxLockedErr(err) { // logged once already
-			log.Printf("autoload: %v", err)
+			logf("autoload: %v", err)
 		}
 		return false
 	}
 	refs := fieldLines(raw)
 	b.retireRevokedKeys(refs, last)
 	b.retryRevokedKeys()
-	loaded, off := 0, 0
+	settled := 0
 	for _, ref := range refs {
 		b.mu.Lock()
 		revoked := b.revokedRefs[ref] != 0
 		b.mu.Unlock()
 		if revoked {
-			log.Printf("autoload %s: revoked on the phone; load it again from the overview", ref)
-			off++
+			logf("autoload %s: revoked on the phone; load it again from the overview", ref)
+			settled++
 			continue
 		}
-		if b.keys.HasRef(ref) {
-			loaded++
+		if k, ok := b.keys.LoadedRef(ref); ok && k.Until.IsZero() { // not one that is only approved for a while
+			settled++
 			continue
 		}
 		if err := b.loadAutoKey(ctx, ref, 0); err != nil {
-			log.Printf("autoload %s: %v", ref, err)
+			logf("autoload %s: %v", ref, err)
 			continue
 		}
-		log.Printf("autoload: loaded %s", ref)
-		loaded++
+		logf("autoload: loaded %s", ref)
+		settled++
 		b.changes.publish()
 	}
-	return loaded > 0 || off > 0 && off == len(refs)
+	return len(refs) > 0 && settled == len(refs)
 }
 
 // loadAutoKey loads an autoloaded key and only then ends its revoke (its number in revokedRefs; 0: not revoked).
@@ -625,23 +654,7 @@ func serve() error {
 	keys.OnUse = b.keyUsed
 	keys.OnRefuse = b.keyRefused
 	keys.OnUpstream = b.upstreamUsed
-	go func() {
-		// the keychain or 1Password may not be reachable right after login: retry until a key is loaded
-		wait := 30 * time.Second
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			done := b.autoload(ctx)
-			cancel()
-			if done {
-				return
-			}
-			if secretBoxLocked() != nil {
-				wait = 30 * time.Second // load the keys soon after the Mac is unlocked
-			}
-			time.Sleep(wait)
-			wait = min(2*wait, 10*time.Minute)
-		}
-	}()
+	go b.autoloadLoop()
 	go b.retryRevokedKeysLoop()
 	errc := make(chan error, 3)
 	go func() { errc <- keys.Serve(cfg.AgentSocket) }()
