@@ -56,9 +56,35 @@ func TestRoutesAndKeyUsesInHistory(t *testing.T) {
 	e.b.cfg.AuditLog = filepath.Join(t.TempDir(), "audit.jsonl")
 	e.b.audit = &Audit{path: e.b.cfg.AuditLog}
 	sock := filepath.Join(t.TempDir(), "s.sock")
-	go e.b.serveSocket(sock)
-	for i := 0; i < 50 && !serviceUp(Config{Socket: sock}); i++ {
-		time.Sleep(10 * time.Millisecond)
+	l, err := listenRequests(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	// recordRoute can stop waiting while the broker is still looking up the caller.
+	// Wait for each handler before submitting the next route so audit order is deterministic.
+	handled := make(chan error, 1)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				handled <- err
+				return
+			}
+			e.b.handleClient(c)
+			handled <- nil
+		}
+	}()
+	waitHandled := func() {
+		t.Helper()
+		select {
+		case err := <-handled:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Fatal("timed out handling route record")
+		}
 	}
 	cfg := defaultConfig()
 	cfg.Socket = sock
@@ -71,9 +97,13 @@ func TestRoutesAndKeyUsesInHistory(t *testing.T) {
 	if _, err := resolve(cfg, []string{"op://Agents/Cloudflare/credential"}, "list zones via Touch ID", "", ""); err != nil {
 		t.Fatal(err)
 	}
+	waitHandled()
 	recordRoute(cfg, RouteOpPassthrough, nil, "op item list", "")
+	waitHandled()
 	recordRoute(cfg, RouteOpAway, nil, "op item get", "")
+	waitHandled()
 	recordRoute(cfg, "made-up", nil, "should be ignored", "")
+	waitHandled()
 	e.b.keyUsed(keyMeta{Ref: "op://Agents/opgate build key/private key", Loaded: time.Now()}, "SHA256:m",
 		procsFromArgs([]string{"/usr/bin/ssh nas true", "-zsh"}), false)
 	e.b.upstreamUsed("owner@example SSH", procsFromArgs([]string{"/usr/bin/ssh tablet uptime", "-zsh"}))
