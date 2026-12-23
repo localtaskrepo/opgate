@@ -474,6 +474,7 @@ func (s *proxySession) handle(c net.Conn) {
 // the approved headers only.
 func (s *proxySession) rewrite(pr *httputil.ProxyRequest) {
 	pr.Out.URL.Scheme, pr.Out.URL.Host = pr.In.URL.Scheme, pr.In.URL.Host
+	pr.Out.URL.RawQuery = pr.In.URL.RawQuery // ReverseProxy dropped the parameters Go can't parse
 	pr.Out.Host = ""
 	var used []string
 	s.mu.Lock()

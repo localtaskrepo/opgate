@@ -31,8 +31,8 @@ type proxyUpstream struct {
 	upgraded chan net.Conn
 }
 
-// echoUpstream is a TLS server (HTTP/2 and 1.1) for api.example.test and example.com that echoes the auth headers it
-// gets, in the 101's headers when the request asks for an upgrade.
+// echoUpstream is a TLS server (HTTP/2 and 1.1) for api.example.test and example.com that echoes the auth headers and
+// request URI it gets; the auth headers in the 101's headers when the request asks for an upgrade.
 func echoUpstream(t *testing.T) (*proxyUpstream, *x509.CertPool) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "upstream"},
@@ -62,7 +62,7 @@ func echoUpstream(t *testing.T) (*proxyUpstream, *x509.CertPool) {
 			upgraded <- c
 			return
 		}
-		w.Write([]byte("host=" + r.Host + " x-api-key=" + r.Header.Get("X-Api-Key") + " x-other=" + r.Header.Get("X-Other") + "\n"))
+		w.Write([]byte("host=" + r.Host + " x-api-key=" + r.Header.Get("X-Api-Key") + " x-other=" + r.Header.Get("X-Other") + " uri=" + r.RequestURI + "\n"))
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	srv.EnableHTTP2 = true
@@ -246,6 +246,20 @@ func TestProxyOtherHostsOnlySeePlaceholder(t *testing.T) {
 	ca.AppendCertsFromPEM([]byte(g.CA))
 	if got := get(t, proxyClient(g, ca), "https://api.example.test/", ph); !strings.Contains(got, "x-api-key="+proxySecret) {
 		t.Fatalf("approved host got %q", got)
+	}
+}
+
+// Go can't parse these queries (a ";", a bad "%" escape); the server gets them as the command sent them.
+func TestProxyKeepsQueryUnchanged(t *testing.T) {
+	e, _, _, _ := proxyEnvTest(t)
+	g := startSession(t, e, ProxySpec{Hosts: []string{"api.example.test"}, Headers: []string{"x-api-key"}})
+	ca := x509.NewCertPool()
+	ca.AppendCertsFromPEM([]byte(g.CA))
+	c := proxyClient(g, ca)
+	for _, uri := range []string{"/v?a=1;b=2&c=3", "/v?q=100%&c=3", "/a%2Fb?x=%zz&y=1", "/v?b=1&a=2&bad=%"} {
+		if got := get(t, c, "https://api.example.test"+uri, g.Placeholders[proxyRef]); !strings.HasSuffix(got, " uri="+uri+"\n") {
+			t.Errorf("sent %s, the server got %q", uri, got)
+		}
 	}
 }
 
