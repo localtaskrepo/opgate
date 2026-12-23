@@ -95,7 +95,8 @@ type dashData struct {
 	Active                  []activeItem
 	Hist                    histPage // the History tab's first page (empty when locked)
 	HasCreds                bool
-	CredsChecked            string
+	CredsChecked            string    // "5 min ago"
+	CredsAt                 time.Time // when the check ran (the signature's part of CredsChecked)
 	CredCounts              []countItem
 	Creds                   []credRow // all, problems first
 	Problems                []credRow // expired, invalid, expiring
@@ -446,7 +447,7 @@ func pageSig(d dashData) string {
 		}
 		fmt.Fprintln(h, it.ID, it.Time.Unix(), it.Status)
 	}
-	fmt.Fprintln(h, d.CredsChecked, d.Mode)
+	fmt.Fprintln(h, d.CredsAt.UnixMilli(), d.Mode)
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
@@ -538,7 +539,7 @@ func (b *Broker) credsSection(d *dashData, now time.Time) {
 			Text: "opgate creds hasn't written a result (launch agent " + appID + "-creds)."})
 		return
 	}
-	d.HasCreds, d.CredsChecked = true, ago(now, snap.Time)
+	d.HasCreds, d.CredsAt, d.CredsChecked = true, snap.Time, ago(now, snap.Time)
 	if now.Sub(snap.Time) > credsStaleAfter {
 		d.Attention = append(d.Attention, attnItem{Level: "warn", Title: "Credential check not running",
 			Text: "The last check ran " + ago(now, snap.Time) + "; it should run daily at 07:05 (launch agent " + appID + "-creds)."})

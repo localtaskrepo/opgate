@@ -601,6 +601,52 @@ func TestOverviewStateAndHistory(t *testing.T) {
 	}
 }
 
+// The signature follows the credential check, not the clock: an open page reloads for a new result and once when the
+// check goes stale, not whenever "checked 5 min ago" would read differently.
+func TestOverviewStateIgnoresClock(t *testing.T) {
+	e := overviewEnv(t)
+	checked := time.Date(2026, 6, 1, 7, 5, 0, 0, time.Local)
+	check := func(at time.Time) {
+		t.Helper()
+		if err := writeSnapshot(snapshotPath(e.b.cfg), []Report{
+			{Cred: Cred{ID: "x", Title: "X", Tier: "B", Store: "~/x"}, ID: "x", Tier: "B", Status: "ok"}}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(now time.Time) string {
+		t.Helper()
+		e.b.now = func() time.Time { return now }
+		code, body := e.getPage("/overview/state")
+		var j struct{ Sig string }
+		if err := json.Unmarshal([]byte(body), &j); err != nil || code != 200 || len(j.Sig) != 16 {
+			t.Fatalf("state: %d %s", code, body)
+		}
+		return j.Sig
+	}
+	check(checked)
+	fresh := state(checked)
+	for _, d := range []time.Duration{5 * time.Minute, 6 * time.Minute, 64 * time.Minute, 3 * time.Hour, 4 * time.Hour,
+		50 * time.Hour, credsStaleAfter} {
+		if state(checked.Add(d)) != fresh {
+			t.Errorf("the signature changed with the clock, %s after the check", d)
+		}
+	}
+	stale := state(checked.Add(credsStaleAfter + time.Minute))
+	if stale == fresh {
+		t.Error("a check that became stale didn't change the signature")
+	}
+	for _, d := range []time.Duration{time.Hour, 30 * time.Hour} {
+		if state(checked.Add(credsStaleAfter+d)) != stale {
+			t.Errorf("the signature changed again %s after the check became stale", d)
+		}
+	}
+	now := checked.Add(24 * time.Hour)
+	check(now)
+	if state(now) == fresh {
+		t.Error("a new check result didn't change the signature")
+	}
+}
+
 func TestOverviewUpcomingAndActions(t *testing.T) {
 	e := overviewEnv(t)
 	now := time.Now()
