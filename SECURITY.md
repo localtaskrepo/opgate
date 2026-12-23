@@ -145,8 +145,9 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   request ends. Approving late releases what the request asked for then: approve only what you still expect.
 - A host limit (`ssh-add --host`) holds only on connections ssh binds to a host (`session-bind@openssh.com`): a
   client that doesn't send the binding still gets signatures (logged as unbound), and the host's keys are only as
-  right as known_hosts, which agents can edit. It stops a key approved for one host from being used for another by
-  mistake, not by a process that means to.
+  right as known_hosts, which agents can edit. While another approval of the same key without a host limit runs, the
+  key signs for any host. It stops a key approved for one host from being used for another by mistake, not by a
+  process that means to.
 - **The approval page has no login for reading.** Anyone who reaches it sees pending requests and what is
   allowed right now (reasons, command lines, folders, item names), the names of scheduled rules, credential titles
   and dates and the 30-day totals, and can deny requests and revoke grants and keys. Approving, the history and the

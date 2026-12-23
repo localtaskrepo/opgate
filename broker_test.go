@@ -652,13 +652,7 @@ func TestDurations(t *testing.T) {
 		t.Fatal(string(body))
 	}
 	e.b.Wait(context.Background(), r)
-	e.b.keys.mu.Lock()
-	var until time.Time
-	for _, m := range e.b.keys.meta {
-		until = m.Until
-	}
-	e.b.keys.mu.Unlock()
-	if left := time.Until(until); left < 55*time.Minute || left > 61*time.Minute {
+	if left := time.Until(e.b.keys.Loaded()[0].Until); left < 55*time.Minute || left > 61*time.Minute {
 		t.Fatalf("key loaded for %s, want the owner's 1 h", left)
 	}
 

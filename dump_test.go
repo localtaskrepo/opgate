@@ -119,7 +119,8 @@ func TestDumpStanding(t *testing.T) {
 	os.WriteFile(out+"-standing.html", []byte(page), 0o644)
 }
 
-// TestDumpOverview writes the overview (locked and unlocked) with the stylesheet inlined to $OPGATE_DUMP.
+// TestDumpOverview writes the overview (locked and unlocked) and the pages of what it allows with the stylesheet
+// inlined to $OPGATE_DUMP.
 func TestDumpOverview(t *testing.T) {
 	out := os.Getenv("OPGATE_DUMP")
 	if out == "" {
@@ -140,6 +141,11 @@ func TestDumpOverview(t *testing.T) {
 	if res := e.b.Wait(context.Background(), px); res.Proxy != nil {
 		t.Cleanup(func() { e.b.stopProxy(res.Proxy.token, "dump done") })
 	}
+	pemKey, _ := edPEM(t, "deploy") // one key approved for two hosts
+	web1, db := limitTo("web", newSigner(t)), limitTo("db", newSigner(t))
+	web1.Addr, db.Addr = "192.0.2.10", "192.0.2.20"
+	e.b.keys.AddKey(pemKey, "op://Agents/opgate deploy key/private key", 4*time.Hour, web1)
+	e.b.keys.AddKey(pemKey, "op://Agents/opgate deploy key/private key", 15*time.Minute, db)
 	css, _ := web.ReadFile("web/app.css")
 	inline := func(p string) []byte {
 		return bytes.Replace([]byte(p), []byte(`<link rel="stylesheet" href="/app.css">`), []byte("<style>"+string(css)+"</style>"), 1)
@@ -162,6 +168,10 @@ func TestDumpOverview(t *testing.T) {
 		if it.Kind == "Secrets · proxied command" {
 			_, act := e.getPage(it.Link, cookies...)
 			os.WriteFile(out+"-proxy-activity.html", inline(act), 0o644)
+		}
+		if it.Kind == "SSH key" {
+			_, act := e.getPage(it.Link, cookies...)
+			os.WriteFile(out+"-key-activity.html", inline(act), 0o644)
 		}
 	}
 }

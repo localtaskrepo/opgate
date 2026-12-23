@@ -120,6 +120,15 @@ func keyActivityKey(m keyMeta, now time.Time) (key, kind string) {
 	return "ssh-use|" + m.Ref + "|" + m.Loaded.Format(time.RFC3339Nano), "key"
 }
 
+// keyTitle names a loaded key and the host its approval is limited to, so two approvals of one key can be told apart.
+func keyTitle(m keyMeta) string {
+	t := capitalize(friendlyItem(m.Ref))
+	if m.Host != nil {
+		t += ", only " + m.Host.Label()
+	}
+	return t
+}
+
 // Broker holds pending requests, decides them with passkey assertions and releases secrets.
 type Broker struct {
 	cfg    Config
@@ -653,7 +662,7 @@ func (b *Broker) keyUsed(m keyMeta, fp string, ps []proc, bound bool) {
 		detail += ", connection not bound to a host (" + m.Host.Label() + " not checked)"
 	}
 	b.audit.Log(r, "key-used", by, detail)
-	seed := Activity{Kind: kind, Title: capitalize(friendlyItem(m.Ref)), Ref: m.Ref, KeyFP: fp, Until: m.Until}
+	seed := Activity{Kind: kind, Title: keyTitle(m), Ref: m.Ref, KeyFP: fp, Until: m.Until}
 	u := Use{Time: b.now(), Agent: asker.Agent, Command: cmd, Context: ctx, Project: asker.Project, Root: asker.Root, Chain: caller}
 	if len(ps) > 0 {
 		u.PID, u.Start = ps[0].PID, ps[0].Start

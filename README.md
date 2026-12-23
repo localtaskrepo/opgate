@@ -79,6 +79,10 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   on a later hop (`ssh -A hop`, then `ssh <host>` on the hop): refused, logged as `key-refused` in the audit log
   and shown in the history. A connection without a binding (older clients, other ssh libraries) still signs; its
   use is logged as unbound. Autoloaded keys have no host limit.
+- **Several approvals of one key.** Each approved `ssh-add` keeps its own end and host, also when the key is loaded
+  already: 4 h for `a` and 15 min for `b` sign on both, then on `a` only. `opgate status` and the overview list each
+  one; the key is unloaded when the last one ends. A use counts for the approval that fits the connection (its host,
+  or none on an unbound one), and of several such for the one that ends last.
 - **Standing rules** (the control item's `standing` field): the owner approves once that opgate itself runs one
   script on a schedule with named secrets, for example a job that runs while the owner sleeps. At the rule's time (or
   up to 2 h later, when the Mac was asleep; an hourly rule runs its latest missed hour once) the service checks the file against the rule's SHA-256 and passes the
@@ -116,13 +120,13 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   (case included), up to 100 characters, without `/`; values up to 64 KB of text. A request for a value that isn't
   stored is refused before anyone is asked.
 - **Activity and revoking.** Every use of a grant or key updates one notice. Revoke on the notice or page ends a
-  grant, unloads a key or closes a `run --proxy` listener; the overview page lists open requests, live grants,
-  proxied commands and loaded keys, and, after the passkey unlock, the history. A revoked autoloaded key stays off,
-  also across restarts, until the owner loads it again from the overview with the passkey (then it also loads at the
-  next start) or takes its reference out of `autoload` (added again later, it loads). The revoke is kept in opgate's
-  secret box: until opgate has read that after a start, it loads no autoloaded key and tries again. If saving a
-  revoke fails, the pages say it holds only until opgate restarts and offer Revoke again; opgate keeps trying to
-  save it.
+  grant, one approval of a key (the last one unloads it) or a `run --proxy` listener; the overview page lists open
+  requests, live grants, proxied commands and loaded keys, and, after the passkey unlock, the history. A revoked
+  autoloaded key stays off, also across restarts, until the owner loads it again from the overview with the passkey
+  (then it also loads at the next start) or takes its reference out of `autoload` (added again later, it loads). The
+  revoke is kept in opgate's secret box: until opgate has read that after a start, it loads no autoloaded key and
+  tries again. If saving a revoke fails, the pages say it holds only until opgate restarts and offer Revoke again;
+  opgate keeps trying to save it.
 - **Credential map** (optional, `opgate creds`): checks a registry of credentials (where stored, who uses them,
   expiry, last use; no values) and shows it on the overview (below).
 - **Project names** on the page and in notices: the repository's lotar `ui.name` and icon (`.tasks/config.yml`)

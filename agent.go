@@ -9,6 +9,8 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,22 +24,25 @@ import (
 // process chain) only get opgate's keys: 1Password sees every client as opgate, so one Touch ID for the owner's own git
 // would otherwise let any agent use the owner's keys until 1Password locks.
 type Agent struct {
-	own      agent.Agent // keyring with lifetimes
+	own      agent.Agent // the keys; approvals say how long each stays
 	upstream string
 	mu       sync.Mutex
-	meta     map[string]*keyMeta // fingerprint -> where it came from
+	// approvals of each key in own, by fingerprint: one without an end for an autoloaded key, else one per approved
+	// request, each with its own end and host. Read them through liveLocked.
+	approvals map[string][]*keyMeta
 
 	// OnUse is called (in its own goroutine) each time one of opgate's keys signs: which key, the asking process
 	// chain (ssh and its parents), how often this load of the key has been used, and whether the connection was
 	// bound to a host (session-bind).
 	OnUse func(m keyMeta, fp string, ps []proc, bound bool)
-	// OnRefuse is called when a host-limited key was refused on a connection bound to another host.
+	// OnRefuse is called when a host-limited key was refused: no running approval allows the connection's host.
 	OnRefuse func(m keyMeta, fp string, ps []proc, why string)
 	// OnUpstream is called when one of the 1Password agent's keys signed through opgate's agent (approved in
 	// 1Password): the key's comment and the asking process chain.
 	OnUpstream func(comment string, ps []proc)
 }
 
+// keyMeta is one approval of a loaded key, or its autoload.
 type keyMeta struct {
 	Ref    string
 	Loaded time.Time
@@ -49,11 +54,12 @@ type keyMeta struct {
 var errReadOnly = errors.New("opgate agent: keys are only loaded by opgate")
 
 func newAgent(upstream string) *Agent {
-	return &Agent{own: agent.NewKeyring(), upstream: upstream, meta: map[string]*keyMeta{}}
+	return &Agent{own: agent.NewKeyring(), upstream: upstream, approvals: map[string][]*keyMeta{}}
 }
 
 // AddKey parses a private key (OpenSSH or PKCS#8) and loads it; ttl 0 keeps it until opgate stops. A host limit
-// (approved keys only) lets it sign only on connections bound to that host or not bound at all.
+// (approved keys only) lets it sign only on connections bound to that host or not bound at all. A key that is loaded
+// already keeps its approvals: the new one is added, with its own end and host.
 func (a *Agent) AddKey(pem, ref string, ttl time.Duration, host *hostLimit) error {
 	raw, err := ssh.ParseRawPrivateKey([]byte(pem))
 	if err != nil {
@@ -65,55 +71,61 @@ func (a *Agent) AddKey(pem, ref string, ttl time.Duration, host *hostLimit) erro
 	}
 	fp := ssh.FingerprintSHA256(signer.PublicKey())
 	a.mu.Lock()
-	if old := a.meta[fp]; old != nil && old.Until.IsZero() && a.ownHas(fp) {
-		ttl, host = 0, nil // loaded without a lifetime already (autoloaded): an approval must not make it expire
+	defer a.mu.Unlock()
+	live := a.liveLocked(fp)
+	if ttl > 0 && len(live) > 0 && live[0].Until.IsZero() {
+		return nil // autoloaded already: an approval must not make it expire
 	}
-	if ttl == 0 {
-		host = nil // autoloaded keys sign for any host
-	}
-	a.mu.Unlock()
-	k := agent.AddedKey{PrivateKey: raw, Comment: "opgate " + ref}
-	m := &keyMeta{Ref: ref, Loaded: time.Now(), Host: host}
-	if ttl > 0 {
-		k.LifetimeSecs = uint32(max(1, (ttl+time.Second-1)/time.Second)) // 0 would mean "forever"
-		m.Until = time.Now().Add(ttl)
-	}
-	if err := a.own.Add(k); err != nil {
+	if err := a.own.Add(agent.AddedKey{PrivateKey: raw, Comment: "opgate " + ref}); err != nil {
 		return err
 	}
-	a.mu.Lock()
-	a.meta[fp] = m
-	for f := range a.meta { // forget keys that expired
-		if !a.ownHas(f) {
-			delete(a.meta, f)
-		}
+	now := time.Now()
+	if ttl == 0 { // autoloaded: signs for any host, and approvals add nothing to that
+		a.approvals[fp] = []*keyMeta{{Ref: ref, Loaded: now}}
+	} else {
+		a.approvals[fp] = append(live, &keyMeta{Ref: ref, Loaded: now, Until: now.Add(ttl), Host: host})
 	}
-	a.mu.Unlock()
 	return nil
 }
 
-// ownHas reports whether a key with this fingerprint is in opgate's keyring (expired ones are gone).
-func (a *Agent) ownHas(fp string) bool {
+// liveLocked returns the key's approvals that still run, oldest first, and unloads the key when none is left
+// (a.mu held).
+func (a *Agent) liveLocked(fp string) []*keyMeta {
+	now := time.Now()
+	return a.keepLocked(fp, func(m *keyMeta) bool { return m.Until.IsZero() || now.Before(m.Until) })
+}
+
+// keepLocked drops the key's approvals that keep refuses and unloads the key when none is left (a.mu held).
+func (a *Agent) keepLocked(fp string, keep func(*keyMeta) bool) []*keyMeta {
+	left := slices.DeleteFunc(a.approvals[fp], func(m *keyMeta) bool { return !keep(m) })
+	if len(left) > 0 {
+		a.approvals[fp] = left
+		return left
+	}
+	delete(a.approvals, fp)
 	keys, _ := a.own.List()
 	for _, k := range keys {
 		if pk, err := ssh.ParsePublicKey(k.Blob); err == nil && ssh.FingerprintSHA256(pk) == fp {
-			return true
+			if err := a.own.Remove(pk); err != nil {
+				log.Printf("agent: unload %s: %v", fp, err)
+			}
 		}
 	}
-	return false
+	return nil
 }
 
-// loadedFP returns the loaded key with this fingerprint, if any.
-func (a *Agent) loadedFP(fp string) (LoadedKey, bool) {
-	for _, k := range a.Loaded() {
-		if k.FP == fp {
-			return k, true
-		}
+// ownKeys lists the keys that are loaded now; those whose last approval ended are unloaded first.
+func (a *Agent) ownKeys() []*agent.Key {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for fp := range a.approvals {
+		a.liveLocked(fp)
 	}
-	return LoadedKey{}, false
+	keys, _ := a.own.List()
+	return keys
 }
 
-// LoadedRef returns the loaded key from ref, if any.
+// LoadedRef returns the loaded key from ref, if any (its oldest approval).
 func (a *Agent) LoadedRef(ref string) (LoadedKey, bool) {
 	for _, k := range a.Loaded() {
 		if k.Ref == ref {
@@ -125,17 +137,16 @@ func (a *Agent) LoadedRef(ref string) (LoadedKey, bool) {
 
 // Remove unloads one of opgate's keys (revoked on the phone). Revoke keeps `opgate reload` and a restart from loading an autoloaded key again.
 func (a *Agent) Remove(fp string) {
-	keys, _ := a.own.List()
-	for _, k := range keys {
-		if pk, err := ssh.ParsePublicKey(k.Blob); err == nil && ssh.FingerprintSHA256(pk) == fp {
-			if err := a.own.Remove(pk); err != nil {
-				log.Printf("agent: unload %s: %v", fp, err)
-			}
-		}
-	}
 	a.mu.Lock()
-	delete(a.meta, fp)
-	a.mu.Unlock()
+	defer a.mu.Unlock()
+	a.keepLocked(fp, func(*keyMeta) bool { return false })
+}
+
+// EndApproval ends the key's approval that runs until then (revoked on the phone); its other approvals stay.
+func (a *Agent) EndApproval(fp string, until time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.keepLocked(fp, func(m *keyMeta) bool { return !m.Until.Equal(until) })
 }
 
 // HasRef reports whether a key from ref is loaded (and not expired).
@@ -144,24 +155,23 @@ func (a *Agent) HasRef(ref string) bool {
 	return ok
 }
 
-// LoadedKey is one of opgate's keys that is loaded now.
+// LoadedKey is one approval of a key that is loaded now, or its autoload.
 type LoadedKey struct {
 	FP string
 	keyMeta
 }
 
-// Loaded lists opgate's own loaded keys (expired ones are gone from the keyring already).
+// Loaded lists what opgate's own keys are loaded for: a key with several approvals running is listed once for each.
 func (a *Agent) Loaded() []LoadedKey {
-	keys, _ := a.own.List()
 	var out []LoadedKey
-	for _, k := range keys {
+	for _, k := range a.ownKeys() {
 		pk, err := ssh.ParsePublicKey(k.Blob)
 		if err != nil {
 			continue
 		}
 		fp := ssh.FingerprintSHA256(pk)
 		a.mu.Lock()
-		if m := a.meta[fp]; m != nil {
+		for _, m := range a.approvals[fp] {
 			out = append(out, LoadedKey{FP: fp, keyMeta: *m})
 		}
 		a.mu.Unlock()
@@ -169,34 +179,24 @@ func (a *Agent) Loaded() []LoadedKey {
 	return out
 }
 
-// Keys lists opgate's own keys with their origin (status).
+// Keys describes what Loaded lists (status).
 func (a *Agent) Keys() []string {
-	keys, _ := a.own.List()
 	var out []string
-	for _, k := range keys {
-		pk, err := ssh.ParsePublicKey(k.Blob)
-		if err != nil {
-			continue
-		}
-		fp := ssh.FingerprintSHA256(pk)
-		a.mu.Lock()
-		m := keyMeta{}
-		if p := a.meta[fp]; p != nil {
-			m = *p
-		}
-		a.mu.Unlock()
+	for _, k := range a.Loaded() {
 		until := "no lifetime"
-		if !m.Until.IsZero() {
-			until = "until " + m.Until.Format(time.TimeOnly)
+		if !k.Until.IsZero() {
+			until = "until " + k.Until.Format(time.TimeOnly)
 		}
-		out = append(out, fmt.Sprintf("%s %s (%s)", fp, m.Ref, until))
+		if k.Host != nil {
+			until += ", only " + k.Host.Label()
+		}
+		out = append(out, fmt.Sprintf("%s %s (%s)", k.FP, k.Ref, until))
 	}
 	return out
 }
 
 func (a *Agent) isOwn(key ssh.PublicKey) bool {
-	keys, _ := a.own.List()
-	for _, k := range keys {
+	for _, k := range a.ownKeys() {
 		if bytes.Equal(k.Blob, key.Marshal()) {
 			return true
 		}
@@ -280,47 +280,61 @@ func (s session) callerChain() []proc {
 	return *s.procs
 }
 
-// used counts a signature with one of opgate's own keys and reports it.
-func (s session) used(key ssh.PublicKey) {
-	fp := ssh.FingerprintSHA256(key)
+// used counts a signature with one of opgate's own keys for the approval that allowed it and reports it.
+func (s session) used(key ssh.PublicKey, m *keyMeta) {
 	s.a.mu.Lock()
-	m := s.a.meta[fp]
-	var snap keyMeta
-	if m != nil {
-		m.Uses++
-		snap = *m
-	}
+	m.Uses++
+	snap := *m
 	s.a.mu.Unlock()
-	if m != nil && s.a.OnUse != nil {
-		go s.a.OnUse(snap, fp, s.callerChain(), s.bind.bound())
+	if s.a.OnUse != nil {
+		go s.a.OnUse(snap, ssh.FingerprintSHA256(key), s.callerChain(), s.bind.bound())
 	}
 }
 
-// hostAllows checks a host-limited key against the connection's binding; a refusal is logged and reported.
-func (s session) hostAllows(key ssh.PublicKey, data []byte) error {
+// approvalFor picks the running approval that lets the key sign on this connection. When several do: one limited to
+// the host on a connection bound to it, one without a limit on an unbound connection, then the one that ends last.
+// When none does, the refusal is logged and reported.
+func (s session) approvalFor(key ssh.PublicKey, data []byte) (*keyMeta, error) {
 	fp := ssh.FingerprintSHA256(key)
+	bound := s.bind.bound()
 	s.a.mu.Lock()
-	var m keyMeta
-	if p := s.a.meta[fp]; p != nil {
-		m = *p
-	}
+	live := slices.Clone(s.a.liveLocked(fp))
 	s.a.mu.Unlock()
-	if m.Host == nil {
-		return nil
+	if len(live) == 0 {
+		return nil, errors.New("opgate agent: the key's approval has ended")
 	}
-	err := s.bind.allows(m.Host, data)
-	if err != nil {
-		log.Printf("agent: refused %s: %v", fp, err)
-		if s.a.OnRefuse != nil {
-			go s.a.OnRefuse(m, fp, s.callerChain(), err.Error())
+	fits := func(m *keyMeta) bool { return (m.Host != nil) == bound }
+	var best *keyMeta
+	var why []string
+	for _, m := range live {
+		if m.Host != nil {
+			if err := s.bind.allows(m.Host, data); err != nil {
+				if !slices.Contains(why, err.Error()) {
+					why = append(why, err.Error())
+				}
+				continue
+			}
 		}
-		return fmt.Errorf("opgate agent: %w", err)
+		if best == nil || fits(m) && !fits(best) || fits(m) == fits(best) && m.Until.After(best.Until) {
+			best = m
+		}
 	}
-	return nil
+	if best != nil {
+		return best, nil
+	}
+	reason := strings.Join(why, "; ")
+	log.Printf("agent: refused %s: %s", fp, reason)
+	if s.a.OnRefuse != nil {
+		s.a.mu.Lock()
+		m := *live[0]
+		s.a.mu.Unlock()
+		go s.a.OnRefuse(m, fp, s.callerChain(), reason)
+	}
+	return nil, fmt.Errorf("opgate agent: %s", reason)
 }
 
 func (s session) List() ([]*agent.Key, error) {
-	keys, _ := s.a.own.List()
+	keys := s.a.ownKeys()
 	if s.fromAgent() {
 		return keys, nil
 	}
@@ -344,12 +358,13 @@ func (s session) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Signa
 		if !ok {
 			return nil, errors.New("opgate agent: the keyring can't sign with flags")
 		}
-		if err := s.hostAllows(key, data); err != nil {
+		m, err := s.approvalFor(key, data)
+		if err != nil {
 			return nil, err
 		}
 		sig, err := own.SignWithFlags(key, data, flags)
 		if err == nil {
-			s.used(key)
+			s.used(key, m)
 		}
 		return sig, err
 	}

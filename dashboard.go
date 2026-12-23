@@ -515,10 +515,12 @@ func (b *Broker) activeNow(now time.Time) []activeItem {
 		return out
 	}
 	keys := b.keys.Loaded()
-	sort.Slice(keys, func(i, j int) bool { return keys[i].Ref < keys[j].Ref })
+	sort.Slice(keys, func(i, j int) bool {
+		return keys[i].Ref < keys[j].Ref || keys[i].Ref == keys[j].Ref && keys[i].Until.Before(keys[j].Until)
+	})
 	for _, k := range keys {
 		key, kind := keyActivityKey(k.keyMeta, now)
-		a := b.ensureActivity(key, Activity{Kind: kind, Title: capitalize(friendlyItem(k.Ref)), Ref: k.Ref, KeyFP: k.FP, Until: k.Until})
+		a := b.ensureActivity(key, Activity{Kind: kind, Title: keyTitle(k.keyMeta), Ref: k.Ref, KeyFP: k.FP, Until: k.Until})
 		it := activeItem{Kind: "SSH key", Title: a.Title, Link: "/u/" + a.Tag, Tag: a.Tag, Uses: fmt.Sprintf("used %d×", a.Count)}
 		if kind == "daily" {
 			it.Kind, it.Daily = "SSH key · no approval needed", true

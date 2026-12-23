@@ -231,11 +231,12 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 		b.stopRun(run)
 		stopped++
 	}
-	if c.Kind != "grant" && c.KeyFP != "" {
-		// an approved key only if it is still this load (a newer approval has another end time)
-		if k, ok := b.keys.loadedFP(c.KeyFP); ok && (c.Kind == "daily" || k.Until.Equal(c.Until)) {
-			b.keys.Remove(c.KeyFP)
-		}
+	switch {
+	case c.KeyFP == "":
+	case c.Kind == "daily":
+		b.keys.Remove(c.KeyFP)
+	case c.Kind == "key": // this approval only: the key stays loaded for its others
+		b.keys.EndApproval(c.KeyFP, c.Until)
 	}
 	if stop && c.Kind == "key" { // only sessions of an approved key; and only processes that are still the same
 		seen := map[int]bool{}
