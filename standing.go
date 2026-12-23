@@ -828,6 +828,9 @@ func writeAtomic(dir, name string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if err := os.Chmod(dir, 0o700); err != nil { // MkdirAll leaves an existing folder's mode alone
+		return err
+	}
 	f, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
 		return err

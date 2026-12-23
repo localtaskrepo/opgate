@@ -212,6 +212,26 @@ func TestStandingRuleRunsTheScript(t *testing.T) {
 	}
 }
 
+// A folder that lost its execute bit (nobody can open files in it) is repaired by the next run.
+func TestStandingRunRepairsTheFolderMode(t *testing.T) {
+	e, _ := standingEnv(t)
+	if err := os.Chmod(e.b.stDir, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(e.b.stDir, 0o700) }) // else TempDir's own cleanup fails too
+	tick(e, "2026-11-30 07:45")
+	if o, out := outcome(t, e); o.Exit != 0 || o.Error != "" || out == "" {
+		t.Fatalf("outcome %+v, output %q", o, out)
+	}
+	fi, err := os.Stat(e.b.stDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o700 {
+		t.Fatalf("folder mode %v", fi.Mode())
+	}
+}
+
 // A daily rule late in the evening catches up after midnight, once per scheduled time.
 func TestStandingRuleCatchesUpAfterMidnight(t *testing.T) {
 	e, script := standingEnv(t)

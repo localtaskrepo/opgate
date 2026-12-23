@@ -49,7 +49,9 @@ echo "build values (~/${conf#"$HOME/"}):${values:- none, the defaults}"
 go test -count=1 ./...
 mkdir -p ~/.local/bin ~/Library/Logs/opgate ~/.config/opgate
 chmod 700 ~/.config/opgate ~/Library/Logs/opgate
-touch ~/Library/Logs/opgate/opgate.log && chmod 600 ~/Library/Logs/opgate/*
+touch ~/Library/Logs/opgate/opgate.log
+# folders (standing/) keep the execute bit: without it nobody can open the files in them
+find ~/Library/Logs/opgate/ -type d -exec chmod 700 {} \; -o -type f -exec chmod 600 {} +
 CGO_ENABLED=1 go build -trimpath -ldflags "$ldflags" -o ~/.local/bin/opgate.new .
 # hardened runtime: other processes of this user can't attach to opgate and read its memory.
 # With the local signing identity (make-signing-cert.sh) every build is the same app to macOS, so the Local Network
