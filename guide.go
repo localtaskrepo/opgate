@@ -41,7 +41,10 @@ Prefer opgate for several values at once: one approval instead of one per value.
   opgate run --proxy --host <api host> [--header <name>] --reason "..." --env NAME=op://{vault}/<item>/<field> -- <command>
       for an API key sent in a header (default Authorization; x-api-key ...): the command gets a placeholder in NAME
       and HTTPS_PROXY, and opgate puts the value into that header of HTTPS requests to those hosts only, so it never
-      reaches you. Prefer it for API keys when the command is curl, Python or Node (not Go-built CLIs like gh)
+      reaches you. Prefer it for API keys when the command is curl, Python or Node (not Go-built CLIs like gh).
+      Basic auth works too: -- sh -c 'curl -u "user:$NAME" https://...', or git over https:
+      -- sh -c 'git -c credential.helper= fetch "https://user:$NAME@<host>/..."' (the empty helper keeps git from
+      saving the placeholder)
   opgate ssh-add --reason "..." [--ttl 1h] --host <ssh host> "op://{vault}/<key item>/private key"
       loads an ssh key for a while (default 15 min, max 4 h; the owner may change it when approving); then ssh
       with it works. Ask for what the task needs, not the maximum. --host (the name you pass to ssh, which must

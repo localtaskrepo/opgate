@@ -498,13 +498,9 @@ func (s *proxySession) rewrite(pr *httputil.ProxyRequest) {
 	for _, name := range s.spec.Headers {
 		vs := pr.Out.Header.Values(name)
 		for i, v := range vs {
-			for ph, val := range values {
-				if strings.Contains(v, ph) {
-					v = strings.ReplaceAll(v, ph, val)
-					used = append(used, name)
-				}
+			if vs[i] = fillHeader(v, values); vs[i] != v {
+				used = append(used, name)
 			}
-			vs[i] = v
 		}
 	}
 	if len(used) > 0 {
@@ -513,6 +509,26 @@ func (s *proxySession) rewrite(pr *httputil.ProxyRequest) {
 		s.b.audit.Log(s.r, "proxied", "", what+" ("+strings.Join(slices.Compact(used), ", ")+")")
 		s.used(what)
 	}
+}
+
+// fillHeader puts the values (by placeholder) in place of the placeholders in a header value, also inside the base64
+// of Basic auth. Without a placeholder it returns v as it was.
+func fillHeader(v string, values map[string]string) string {
+	fill := func(s string) string {
+		for ph, val := range values {
+			s = strings.ReplaceAll(s, ph, val)
+		}
+		return s
+	}
+	if scheme, enc, ok := strings.Cut(v, " "); ok && strings.EqualFold(scheme, "Basic") {
+		if dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(enc)); err == nil {
+			if filled := fill(string(dec)); filled != string(dec) {
+				return scheme + " " + base64.StdEncoding.EncodeToString([]byte(filled))
+			}
+			return v
+		}
+	}
+	return fill(v)
 }
 
 func (s *proxySession) authorized(h string) bool {
