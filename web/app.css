@@ -270,7 +270,7 @@ body.history .page { padding-bottom: 40px; }
 .p-reused, .p-used { background: var(--surface-2); color: var(--muted); }
 .p-touchid, .p-passed { background: color-mix(in srgb, #60a5fa 18%, transparent); color: #60a5fa; }
 .p-expired, .p-cancelled { background: var(--surface-2); color: var(--faint); }
-.p-failed { background: color-mix(in srgb, var(--no) 16%, transparent); color: var(--no); }
+.p-failed, .p-refused { background: color-mix(in srgb, var(--no) 16%, transparent); color: var(--no); }
 
 /* overview */
 a.navlink { color: var(--muted); text-decoration: none; font-family: var(--sans); font-weight: 600; }

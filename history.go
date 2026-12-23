@@ -17,7 +17,7 @@ type HistItem struct {
 	Time    time.Time
 	Type    string // request, reuse, key, 1password, op, view
 	Title   string
-	Reason  string
+	Reason  string // a refused key use: why it was refused
 	Under   string // key uses and reuses: the approval that allowed them ("12:54 approval: Restart dnsmasq …")
 	Runs    string // opgate run: the command that got the secrets (split off the reason)
 	Routine bool   // a use of the autoloaded key or the owner's own 1Password key (hidden unless asked for)
@@ -26,7 +26,7 @@ type HistItem struct {
 	Folder  string
 	Project string // the repository the agent worked in (lines from 0.18.2 on)
 	Icon    string // its icon (/project-icon/…), "" without one; looked up for the items a page shows
-	Status  string // approved, denied, expired, cancelled, error, pending, reused, used, touchid, failed, passed
+	Status  string // approved, denied, expired, cancelled, error, pending, reused, used, refused, touchid, failed, passed
 	By      string
 	TTL     string
 	root    string // the repository's folder, for Icon
@@ -100,6 +100,14 @@ func (v *auditView) addItem(l auditLine, agent string) {
 			v.items = append(v.items, &it)
 			return
 		}
+		if l.Event == "error" && l.By == "grant" { // a reuse whose value couldn't be read: it was never asked
+			it := base
+			it.Type, it.Status, it.By = "reuse", "failed", "same-again permission"
+			it.Title, it.Command, it.Under = pageTitle(r), agentCommand(l.Caller), v.approvedBy[refsKey(l.Kind, l.Refs)]
+			it.Reason, it.Runs = splitReason(l.Reason)
+			v.items = append(v.items, &it)
+			return
+		}
 		if it := v.pending[l.ID]; it != nil {
 			delete(v.pending, l.ID)
 			it.Status, it.By = l.Event, l.By
@@ -135,6 +143,14 @@ func (v *auditView) addItem(l auditLine, agent string) {
 				it.Reason, it.Routine = "loaded without approval", true
 			}
 		}
+		v.items = append(v.items, &it)
+	case "key-refused": // a key limited to one host, not on a direct login to it (agent.go, OnRefuse)
+		if len(l.Refs) == 0 {
+			return
+		}
+		it := base
+		it.Type, it.Status, it.Command = "key", "refused", keyUseCommand(l.Caller)
+		it.Title, it.Reason = capitalize(friendlyItem(l.Refs[0])), l.Detail
 		v.items = append(v.items, &it)
 	case "notify-settings":
 		it := base
@@ -260,7 +276,7 @@ type histPage struct {
 }
 
 // statusGroups: outcome filters that cover several statuses
-var statusGroups = map[string][]string{"noprompt": {"reused", "used"}, "failed": {"failed", "error"}}
+var statusGroups = map[string][]string{"noprompt": {"reused", "used"}, "failed": {"failed", "error", "refused"}}
 
 func (q histQuery) match(it *HistItem) bool {
 	if q.Type != "" && it.Type != q.Type {

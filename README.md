@@ -76,9 +76,9 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   show the host and its key fingerprints. ssh (OpenSSH 8.9+) tells the agent which host key each connection
   belongs to (`session-bind@openssh.com`, signed by the host); the approved key then signs only a login on a
   connection bound to one of those keys, not on one bound to another host or over a forwarded agent, also not
-  on a later hop (`ssh -A hop`, then `ssh <host>` on the hop): refused, logged as `key-refused` in the audit log. A
-  connection without a binding (older clients, other ssh libraries) still signs; its use is logged as unbound.
-  Autoloaded keys have no host limit.
+  on a later hop (`ssh -A hop`, then `ssh <host>` on the hop): refused, logged as `key-refused` in the audit log
+  and shown in the history. A connection without a binding (older clients, other ssh libraries) still signs; its
+  use is logged as unbound. Autoloaded keys have no host limit.
 - **Standing rules** (the control item's `standing` field): the owner approves once that opgate itself runs one
   script on a schedule with named secrets, for example a job that runs while the owner sleeps. At the rule's time (or
   up to 2 h later, when the Mac was asleep; an hourly rule runs its latest missed hour once) the service checks the file against the rule's SHA-256 and passes the
