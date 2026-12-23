@@ -53,6 +53,19 @@ func TestParseSchedule(t *testing.T) {
 	} else if _, ok := sc.due(at(t, "2026-12-02 06:30")); !ok {
 		t.Error("every day: not due")
 	}
+	if sc, err := parseSchedule("Mon-Fri 23:30"); err != nil {
+		t.Error(err)
+	} else {
+		// the catch-up goes on past midnight; the day the slot is on must be a run day, not the day it runs late
+		for s, want := range map[string]string{"2026-12-01 23:29": "", "2026-12-01 23:45": "2026-12-01 23:30",
+			"2026-12-02 00:15": "2026-12-01 23:30", "2026-12-02 01:30": "2026-12-01 23:30", "2026-12-02 01:31": "",
+			"2026-12-05 00:15": "2026-12-04 23:30", "2026-12-05 23:45": "", "2026-11-30 00:15": ""} {
+			slot, ok := sc.due(at(t, s))
+			if ok != (want != "") || ok && !slot.Equal(at(t, want)) {
+				t.Errorf("late evening at %s: %v %v, want %q", s, slot, ok, want)
+			}
+		}
+	}
 	if sc, err := parseSchedule("Mon-Fri :15"); err != nil {
 		t.Error(err)
 	} else {
@@ -196,6 +209,23 @@ func TestStandingRuleRunsTheScript(t *testing.T) {
 	tick(e, "2026-12-05 07:50") // Saturday
 	if uses(e) != 2 {
 		t.Fatal("ran outside its schedule")
+	}
+}
+
+// A daily rule late in the evening catches up after midnight, once per scheduled time.
+func TestStandingRuleCatchesUpAfterMidnight(t *testing.T) {
+	e, script := standingEnv(t)
+	setRules(e, []map[string]any{{"name": "Ops review", "script": script, "sha256": fileSum(t, script),
+		"refs": []string{opsID, opsKey}, "at": "Mon-Fri 23:30"}})
+	tick(e, "2026-12-01 23:30")
+	tick(e, "2026-12-02 00:15")
+	if o, _ := outcome(t, e); uses(e) != 1 || !o.Scheduled.Equal(at(t, "2026-12-01 23:30")) {
+		t.Fatalf("ran again after midnight: %+v, %d uses", o, uses(e))
+	}
+	tick(e, "2026-12-05 00:15") // Friday's run, late on Saturday
+	tick(e, "2026-12-05 00:16")
+	if o, _ := outcome(t, e); uses(e) != 2 || !o.Scheduled.Equal(at(t, "2026-12-04 23:30")) {
+		t.Fatalf("catch-up after midnight: %+v, %d uses", o, uses(e))
 	}
 }
 

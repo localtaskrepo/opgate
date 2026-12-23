@@ -110,10 +110,11 @@ func parseSchedule(s string) (*schedule, error) {
 	return sc, nil
 }
 
-// due returns the scheduled time a run at now belongs to, in now's location: today's, if today is a run day and now
-// is at most standingCatchUp after it. Hourly, the latest one at or before now (a missed hour is not run again), if
-// its day is a run day; counted from the start of now's hour, not from the wall clock, so each of the two hours
-// with the same clock time when clocks go back has its own run.
+// due returns the scheduled time a run at now belongs to, in now's location: the latest one at or before now
+// (before today's time, yesterday's), if its day is a run day and now is at most standingCatchUp after it. Hourly,
+// the latest one at or before now (a missed hour is not run again), if its day is a run day; counted from the start
+// of now's hour, not from the wall clock, so each of the two hours with the same clock time when clocks go back has
+// its own run.
 func (sc *schedule) due(now time.Time) (time.Time, bool) {
 	if sc.hourly {
 		into := time.Duration(now.Minute())*time.Minute + time.Duration(now.Second())*time.Second +
@@ -125,8 +126,13 @@ func (sc *schedule) due(now time.Time) (time.Time, bool) {
 		return slot, sc.days[slot.Weekday()]
 	}
 	y, m, d := now.Date()
+	day := now.Weekday()
 	slot := time.Date(y, m, d, sc.at/60, sc.at%60, 0, 0, now.Location())
-	if !sc.days[now.Weekday()] || now.Before(slot) || now.Sub(slot) > standingCatchUp {
+	if now.Before(slot) {
+		day = (day + 6) % 7
+		slot = time.Date(y, m, d-1, sc.at/60, sc.at%60, 0, 0, now.Location())
+	}
+	if !sc.days[day] || now.Sub(slot) > standingCatchUp {
 		return time.Time{}, false
 	}
 	return slot, true

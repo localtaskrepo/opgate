@@ -72,7 +72,7 @@ Rules:
 - Standing rules (listed at the end): the owner approved a script once, and opgate itself runs it on the rule's
   schedule with its secrets. Each run writes its outcome to the rule's .json, and its report to the .out only when
   it worked. Read the .json first: use the .out only when "scheduled" is today's run time (this hour's for a rule
-  that runs every hour), "exit" is 0 and there is no "error". Otherwise that run failed, didn't start or hasn't
+  that runs every hour, yesterday's after midnight for one late in the evening), "exit" is 0 and there is no "error". Otherwise that run failed, didn't start or hasn't
   happened (an older .out may still be there): say so and don't use the report. You can't start a run or get those secrets; asking for them still goes to the phone.
 - If opgate's service isn't running, it falls back to 1Password (Touch ID) by itself and says so on stderr.
 - A locked screen is no reason to wait for the owner or to ask them to unlock the Mac: ask opgate, the owner

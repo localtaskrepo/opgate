@@ -89,7 +89,7 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   (`scheduled`, `exit`, `error`) goes to `~/Library/Logs/opgate/standing/<name>.json`. Only a run that worked (exit
   0, no error) writes its stdout to `<name>.out` next to it; any other run removes the `.out`. A day without a run
   (revoked, or the Mac asleep past the catch-up) leaves the last `.out`, so readers check that the `.json` names
-  today's `scheduled` time (this hour's for an hourly rule) with exit 0 and no `error` before they read it (as `opgate guide` says). Any process of the user can
+  today's `scheduled` time (this hour's for an hourly rule, yesterday's after midnight for one late in the evening) with exit 0 and no `error` before they read it (as `opgate guide` says). Any process of the user can
   write that folder, so the files are for agents and tools; when a rule last ran is kept in opgate's secret box, so a
   planted `.json` doesn't skip a run, and the owner's record of a run is its notice and page. Output above 8 MB is an error, and so is a run longer than 15 min. Stderr is
   discarded, so a diagnostic can't carry a value into a file agents read. No request ever matches a rule, so agents
