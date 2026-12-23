@@ -11,12 +11,12 @@ package main
 // tier B files (~/.config/...); tier A values (op://...) are never fetched for a check.
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -71,7 +71,8 @@ type Probe struct {
 	// rdap: domain expiry
 	Domain string `json:"domain,omitempty"`
 
-	// grafana_sa: service account Account's newest token (expiry, last use) via the admin login in PasswordFile
+	// grafana_sa: service account Account's latest token expiry (none if a token never expires) and
+	// last use, via the admin login in PasswordFile
 	Account      string `json:"account,omitempty"`
 	PasswordFile string `json:"password_file,omitempty"`
 
@@ -468,17 +469,23 @@ func (pr *prober) grafana(ctx context.Context, p *Probe) Finding {
 			return Finding{Detail: "Grafana: " + err.Error()}
 		}
 		f := Finding{Valid: boolp(false), Detail: "no unexpired token"}
+		never := false // an unexpired token without an expiration outlasts any date
 		for _, t := range toks {
 			if t.HasExpired {
 				continue
 			}
 			f.Valid, f.Detail = boolp(true), fmt.Sprintf("%d token(s)", len(toks))
-			if t.Expiration != nil && (f.Expires.IsZero() || t.Expiration.After(f.Expires)) {
+			if t.Expiration == nil {
+				never = true
+			} else if t.Expiration.After(f.Expires) {
 				f.Expires = *t.Expiration
 			}
 			if t.LastUsedAt != nil && t.LastUsedAt.After(f.LastUsed) {
 				f.LastUsed = *t.LastUsedAt
 			}
+		}
+		if never {
+			f.Expires = time.Time{}
 		}
 		return f
 	}
@@ -900,10 +907,14 @@ func compareLifecycle(path string, reports []Report) ([]string, error) {
 		return nil, err
 	}
 	defer f.Close()
+	rd := csv.NewReader(f)
+	rd.FieldsPerRecord = -1 // rows may leave out trailing columns
+	rows, err := rd.ReadAll()
+	if err != nil {
+		return nil, err
+	}
 	due := map[string]string{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		cols := strings.Split(sc.Text(), ",")
+	for _, cols := range rows {
 		if len(cols) >= 5 && cols[0] != "id" {
 			d := cols[4]
 			if d == "" && cols[2] != "" && cols[3] != "" {

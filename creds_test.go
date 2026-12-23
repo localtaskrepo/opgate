@@ -392,6 +392,37 @@ func TestGrafanaServiceAccountProbe(t *testing.T) {
 	}
 }
 
+func TestGrafanaNeverExpiringTokenWins(t *testing.T) {
+	pw := writeFile(t, t.TempDir(), "pw", secretValue)
+	soon := fmt.Sprintf(`{"name":"soon","expiration":%q}`, testNow.Add(72*time.Hour).Format(time.RFC3339))
+	const never = `{"name":"never","expiration":null}`
+	const dead = `{"name":"dead","expiration":null,"hasExpired":true}`
+	for name, c := range map[string]struct {
+		tokens  string
+		expires bool
+	}{
+		"never first":                 {never + "," + soon, false},
+		"never last":                  {soon + "," + never, false},
+		"never between":               {soon + "," + never + "," + soon, false},
+		"expired token doesn't count": {dead + "," + soon, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/serviceaccounts/search" {
+					fmt.Fprint(w, `{"serviceAccounts":[{"id":3,"name":"a"}]}`)
+					return
+				}
+				fmt.Fprint(w, "["+c.tokens+"]")
+			}))
+			defer srv.Close()
+			f := fixedProber().run(t.Context(), cred("g", &Probe{Type: "grafana_sa", URL: srv.URL, Account: "a", PasswordFile: pw}))
+			if f.Valid == nil || !*f.Valid || f.Expires.IsZero() == c.expires {
+				t.Errorf("got %+v, want valid, with an expiry: %v", f, c.expires)
+			}
+		})
+	}
+}
+
 func TestMetricProbe(t *testing.T) {
 	var value string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -641,6 +672,28 @@ func TestCompareLifecycle(t *testing.T) {
 	if len(out) != 3 || !strings.Contains(joined, "b: calendar row bad is due 2027-06-01") ||
 		!strings.Contains(joined, "c: calendar row empty has no due date") || !strings.Contains(joined, "d: calendar row missing does not exist") {
 		t.Errorf("got:\n%s", joined)
+	}
+}
+
+func TestCompareLifecycleQuotedFields(t *testing.T) {
+	dir := t.TempDir()
+	csv := writeFile(t, dir, "lifecycle.csv", "id,title,last_done,interval_days,due,warn_days,auto,how\n"+
+		"match,\"Renew it, then restart\",,,2027-11-01,30\n"+ // shorter than the header
+		"differ,\"Renew it, then restart\",,,2027-06-01,30,no,\"a, b\"\n")
+	exp := time.Date(2027, 11, 1, 0, 0, 0, 0, time.Local)
+	out, err := compareLifecycle(csv, []Report{
+		{ID: "a", Cred: Cred{Lifecycle: "match"}, Expires: exp},
+		{ID: "b", Cred: Cred{Lifecycle: "differ"}, Expires: exp},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != 1 || !strings.Contains(out[0], "b: calendar row differ is due 2027-06-01") {
+		t.Errorf("got:\n%s", strings.Join(out, "\n"))
+	}
+	broken := writeFile(t, dir, "broken.csv", "id,title,last_done,interval_days,due\nrow,\"never closed,,,2027-11-01\n")
+	if out, err = compareLifecycle(broken, nil); err == nil {
+		t.Errorf("a file that is no CSV must be an error, got %q", out)
 	}
 }
 
