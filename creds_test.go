@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -284,6 +285,74 @@ func TestRDAPProbe(t *testing.T) {
 	}
 	if f = pr.run(t.Context(), cred("d", &Probe{Type: "rdap", Domain: "other.example"})); !f.Expires.IsZero() || !strings.Contains(f.Detail, "404") {
 		t.Errorf("missing domain: %+v", f)
+	}
+}
+
+// rdap.org only redirects to the registry's own server.
+func TestRDAPProbeFollowsRedirects(t *testing.T) {
+	var hits atomic.Int32
+	answer := func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Errorf("credential sent to the registry: %v", r.Header)
+		}
+		fmt.Fprint(w, `{"events":[{"eventAction":"expiration","eventDate":"2027-04-25T10:00:00Z"}]}`)
+	}
+	registry := httptest.NewTLSServer(http.HandlerFunc(answer))
+	defer registry.Close()
+	plain := httptest.NewServer(http.HandlerFunc(answer))
+	defer plain.Close()
+	var loops atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/domain/example.net":
+			http.Redirect(w, r, registry.URL+r.URL.Path, http.StatusFound)
+		case "/domain/plain.example":
+			http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusFound)
+		default:
+			loops.Add(1)
+			http.Redirect(w, r, r.URL.Path, http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	old := rdapBase
+	rdapBase = srv.URL + "/domain/"
+	defer func() { rdapBase = old }()
+	pr := fixedProber()
+	pr.client.Transport = srv.Client().Transport // trusts the certificate every httptest server uses
+	f := pr.run(t.Context(), cred("d", &Probe{Type: "rdap", Domain: "example.net"}))
+	if f.Expires.Format("2006-01-02") != "2027-04-25" || f.Valid != nil || hits.Load() != 1 {
+		t.Errorf("redirect to the registry: %+v, %d requests there", f, hits.Load())
+	}
+	hits.Store(0)
+	f = pr.run(t.Context(), cred("d", &Probe{Type: "rdap", Domain: "plain.example"}))
+	if !f.Expires.IsZero() || f.Valid != nil || !strings.Contains(f.Detail, "not https") || hits.Load() != 0 {
+		t.Errorf("redirect to http: %+v, %d requests there", f, hits.Load())
+	}
+	f = pr.run(t.Context(), cred("d", &Probe{Type: "rdap", Domain: "loop.example"}))
+	if !f.Expires.IsZero() || f.Valid != nil || !strings.Contains(f.Detail, "redirects") || loops.Load() != 1+rdapMaxRedirects {
+		t.Errorf("redirect loop: %+v after %d requests", f, loops.Load())
+	}
+}
+
+func TestCredentialProbesDontFollowRedirects(t *testing.T) {
+	var hits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer target.Close()
+	srv := httptest.NewServer(http.RedirectHandler(target.URL, http.StatusFound))
+	defer srv.Close()
+	secret := writeFile(t, t.TempDir(), "secret", secretValue)
+	for name, p := range map[string]*Probe{
+		"http":          {Type: "http", URL: srv.URL, Auth: "header:X-API-Key", TokenFile: secret},
+		"http insecure": {Type: "http", URL: srv.URL, Auth: "header:X-API-Key", TokenFile: secret, Insecure: true},
+		"grafana_sa":    {Type: "grafana_sa", URL: srv.URL, Account: "a", PasswordFile: secret},
+		"metric":        {Type: "metric", URL: srv.URL, Query: "x"},
+	} {
+		hits.Store(0)
+		f := fixedProber().run(t.Context(), cred("c", p))
+		if f.Valid != nil || hits.Load() != 0 {
+			t.Errorf("%s: %+v, %d requests at the redirect's target", name, f, hits.Load())
+		}
 	}
 }
 

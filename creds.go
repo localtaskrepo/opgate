@@ -268,7 +268,7 @@ func (pr *prober) run(ctx context.Context, c Cred) Finding {
 	return Finding{Detail: "unknown probe"}
 }
 
-// noRedirect: a probe answers with the first response. Following a redirect would send custom auth headers
+// noRedirect: a probe (all but rdap) answers with the first response. Following a redirect would send custom auth headers
 // (X-API-Key) to wherever it points; Go only drops Authorization across hosts.
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
@@ -372,12 +372,28 @@ func networkFailure(err error) bool {
 
 var rdapBase = "https://rdap.org/domain/"
 
+const rdapMaxRedirects = 5
+
+// rdapRedirect: rdap.org only redirects to the registry's own server. The request carries no credential, so the
+// rdap probe may follow, unlike the others (noRedirect).
+func rdapRedirect(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return errors.New("redirect is not https")
+	}
+	if len(via) > rdapMaxRedirects {
+		return fmt.Errorf("more than %d redirects", rdapMaxRedirects)
+	}
+	return nil
+}
+
 func (pr *prober) rdap(ctx context.Context, p *Probe) Finding {
 	req, err := http.NewRequestWithContext(ctx, "GET", rdapBase+url.PathEscape(p.Domain), nil)
 	if err != nil {
 		return Finding{Detail: "RDAP: " + err.Error()}
 	}
-	resp, err := pr.client.Do(req)
+	client := *pr.client
+	client.CheckRedirect = rdapRedirect
+	resp, err := client.Do(req)
 	if err != nil {
 		return Finding{Detail: "RDAP: " + err.Error()}
 	}
