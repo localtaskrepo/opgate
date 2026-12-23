@@ -70,11 +70,12 @@ func TestRunEnvReplacesRefsOnce(t *testing.T) {
 	}
 }
 
-func TestRunLookupBeforeApproval(t *testing.T) {
+// nobodyAsked sets up a service and a 1Password op that must not be asked: the test fails when either is.
+func nobodyAsked(t *testing.T) (Config, string) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", dir)
-	t.Setenv("OPGATE_REASON", "Check the deployment command")
+	t.Setenv("OPGATE_REASON", "Check that nobody is asked")
 	t.Setenv("OPGATE_PRESENCE", "present")
 	t.Setenv("OPGATE_SOCKET", filepath.Join(dir, "s"))
 	cfg, err := loadConfig()
@@ -97,16 +98,24 @@ func TestRunLookupBeforeApproval(t *testing.T) {
 			c.Close()
 		}
 	}()
-	defer func() {
+	t.Cleanup(func() {
 		listener.Close()
 		<-done
-	}()
+		if _, err := os.Stat(filepath.Join(dir, "asked")); !errors.Is(err, os.ErrNotExist) {
+			t.Error("1Password was asked")
+		}
+	})
 
 	op := filepath.Join(dir, "op")
 	if err := os.WriteFile(op, []byte("#!/bin/sh\n: > \"$HOME/asked\"\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("OPGATE_REAL_OP", op)
+	return cfg, dir
+}
+
+func TestRunLookupBeforeApproval(t *testing.T) {
+	cfg, dir := nobodyAsked(t)
 	const binding = "TOKEN=op://Agents/app/token"
 	file := writeEnvFile(t, binding)
 	for _, mode := range []string{ModePhone, ModeAuto} {
@@ -130,9 +139,6 @@ func TestRunLookupBeforeApproval(t *testing.T) {
 	}); code != 1 {
 		t.Error("accepted a missing command with a bad env file")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "asked")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("1Password was asked")
-	}
 }
 
 // fakeOp writes a stand-in for 1Password's op that prints "from-op" or hangs.
@@ -146,7 +152,8 @@ func fakeOp(t *testing.T, hang bool) string {
 	return p
 }
 
-func TestModes(t *testing.T) {
+// phoneService runs the service on a socket, with one passkey enrolled.
+func phoneService(t *testing.T) (*env, *authenticator, Config) {
 	t.Setenv("HOME", t.TempDir())
 	e := newEnv(t)
 	a := newAuthenticator("approve.example")
@@ -158,7 +165,13 @@ func TestModes(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cfg := defaultConfig()
-	cfg.Socket, cfg.OpTimeout = sock, Duration{300 * time.Millisecond}
+	cfg.Socket = sock
+	return e, a, cfg
+}
+
+func TestModes(t *testing.T) {
+	e, a, cfg := phoneService(t)
+	cfg.OpTimeout = Duration{300 * time.Millisecond}
 	ref := "op://Agents/Cloudflare/credential"
 
 	// touchid: 1Password only
@@ -380,18 +393,7 @@ func captureStderr(t *testing.T, fn func() int) (string, int) {
 
 // The "asking the owner" note comes only once the broker has taken the request.
 func TestAwayNote(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	e := newEnv(t)
-	a := newAuthenticator("approve.example")
-	e.enroll(a)
-	sock := filepath.Join(t.TempDir(), "s.sock")
-	go e.b.serveSocket(sock)
-	t.Setenv("OPGATE_SOCKET", sock)
-	for i := 0; i < 50 && !serviceUp(Config{Socket: sock}); i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
-	cfg := defaultConfig()
-	cfg.Socket = sock
+	e, a, cfg := phoneService(t)
 	t.Setenv("OPGATE_REAL_OP", fakeOp(t, true)) // would hang: must never run
 	t.Setenv("OPGATE_MODE", ModeAuto)
 	t.Setenv("OPGATE_PRESENCE", "away")
@@ -425,4 +427,141 @@ func TestAwayNote(t *testing.T) {
 	if !strings.Contains(errOut, "away (OPGATE_PRESENCE); asking the owner on the phone") {
 		t.Errorf("accepted, but no note:\n%s", errOut)
 	}
+}
+
+const outFileRef = "op://Agents/Cloudflare/credential"
+
+// A file that can't be written is refused before the owner is asked.
+func TestOutFileCheckedBeforeApproval(t *testing.T) {
+	cfg, dir := nobodyAsked(t)
+	old, link := filepath.Join(dir, "old"), filepath.Join(dir, "link")
+	if err := os.WriteFile(old, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, link); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(dir, "folder")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	read := []string{"read", outFileRef}
+	document := []string{"document", "get", "Cloudflare", "--vault", "Agents"}
+	for _, mode := range []string{ModePhone, ModeAuto} {
+		t.Setenv("OPGATE_MODE", mode)
+		for _, cmd := range [][]string{read, document} {
+			for _, c := range []struct {
+				file, want string
+				force      bool
+			}{
+				{old, "exists (use --force)", false},
+				{link, "is a symlink", false},
+				{link, "is a symlink", true},
+				{folder, "is a folder", true},
+				{filepath.Join(dir, "missing", "f"), "no such file or directory", false},
+				{filepath.Join(dir, "missing", "f"), "no such file or directory", true},
+				{filepath.Join(old, "f"), "not a directory", false},
+			} {
+				args := slices.Concat(cmd, []string{"--out-file", c.file})
+				if c.force {
+					args = append(args, "--force")
+				}
+				out, code := captureStderr(t, func() int { return opShim(cfg, args) })
+				if code != 1 || !strings.Contains(out, c.want) {
+					t.Errorf("%s %v: %d %s", mode, args, code, out)
+				}
+			}
+		}
+	}
+	if b, err := os.ReadFile(old); err != nil || string(b) != "keep" {
+		t.Errorf("the existing file changed: %q %v", b, err)
+	}
+	if _, err := os.Stat(folder); err != nil {
+		t.Errorf("the folder is gone: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the missing folder was created: %v", err)
+	}
+}
+
+// What happens to the file while the request waits, and after the answer.
+func TestOutFileWhileTheRequestWaits(t *testing.T) {
+	e, a, cfg := phoneService(t)
+	t.Setenv("OPGATE_MODE", ModePhone)
+	t.Setenv("OPGATE_REASON", "Write the test secret to a file")
+	// read runs shimRead and calls answer once the request waits for the owner.
+	read := func(p readArgs, answer func(r *Request)) error {
+		t.Helper()
+		p.Ref, p.NoNewline, p.FileMode = outFileRef, true, 0o600
+		done := make(chan error, 1)
+		go func() { done <- shimRead(cfg, &p) }()
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case err := <-done:
+				t.Fatalf("ended without asking: %v", err)
+			case <-deadline:
+				t.Fatal("no request")
+			case <-time.After(5 * time.Millisecond):
+			}
+			if waiting := e.b.Pending(); len(waiting) == 1 {
+				answer(waiting[0])
+				return <-done
+			}
+		}
+	}
+	approve := func(r *Request) {
+		t.Helper()
+		if code, body := e.approve(a, r, "", 0x05); code != 200 {
+			t.Fatalf("approve: %d %s", code, body)
+		}
+	}
+	content := func(file, want string) {
+		t.Helper()
+		if b, err := os.ReadFile(file); err != nil || string(b) != want {
+			t.Errorf("%s holds %q (%v), want %q", filepath.Base(file), b, err, want)
+		}
+	}
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old")
+	write := func(file string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(old)
+
+	err := read(readArgs{OutFile: old, Force: true}, func(r *Request) {
+		content(old, "keep")
+		e.post("/r/"+r.ID+"/deny", nil)
+	})
+	if err == nil {
+		t.Error("a denied request succeeded")
+	}
+	content(old, "keep")
+
+	created := filepath.Join(dir, "created")
+	err = read(readArgs{OutFile: created}, func(r *Request) { write(created); approve(r) })
+	if err == nil || !strings.Contains(err.Error(), "exists (use --force)") {
+		t.Errorf("a file created meanwhile: %v", err)
+	}
+	content(created, "keep")
+
+	link := filepath.Join(dir, "link")
+	err = read(readArgs{OutFile: link, Force: true}, func(r *Request) {
+		if err := os.Symlink(old, link); err != nil {
+			t.Fatal(err)
+		}
+		approve(r)
+	})
+	if err == nil || !strings.Contains(err.Error(), "is a symlink") {
+		t.Errorf("a symlink created meanwhile: %v", err)
+	}
+	content(old, "keep")
+
+	if err := read(readArgs{OutFile: old, Force: true}, approve); err != nil {
+		t.Errorf("--force after the approval: %v", err)
+	}
+	content(old, "cf-secret")
 }

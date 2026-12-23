@@ -348,10 +348,35 @@ func shimReason() (string, error) {
 	return r, needReason(r, `set OPGATE_REASON="<action and target>" for this op command`)
 }
 
+// checkOutFile refuses an --out-file that can't be written, and changes nothing. exists: --force replaces the file.
+func checkOutFile(p *readArgs) (exists bool, err error) {
+	st, err := os.Lstat(p.OutFile)
+	if errors.Is(err, os.ErrNotExist) {
+		_, err = os.Stat(filepath.Dir(p.OutFile))
+		return false, err
+	}
+	switch {
+	case err != nil:
+		return false, err
+	case st.Mode()&os.ModeSymlink != 0:
+		return true, fmt.Errorf("%s is a symlink: not writing a secret through it", p.OutFile)
+	case st.IsDir():
+		return true, fmt.Errorf("%s is a folder", p.OutFile)
+	case !p.Force:
+		return true, fmt.Errorf("%s exists (use --force)", p.OutFile)
+	}
+	return true, nil
+}
+
 func shimRead(cfg Config, p *readArgs) error {
 	reason, err := shimReason()
 	if err != nil {
 		return err
+	}
+	if p.OutFile != "" { // before the owner is asked: an approval would be for nothing
+		if _, err := checkOutFile(p); err != nil {
+			return err
+		}
 	}
 	cwd, _ := os.Getwd()
 	vals, err := resolve(cfg, []string{p.Ref}, reason, "", cwd)
@@ -366,13 +391,11 @@ func shimRead(cfg Config, p *readArgs) error {
 		_, err = os.Stdout.WriteString(v)
 		return err
 	}
-	if st, err := os.Lstat(p.OutFile); err == nil {
-		if st.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a symlink: not writing a secret through it", p.OutFile)
-		}
-		if !p.Force {
-			return fmt.Errorf("%s exists (use --force)", p.OutFile)
-		}
+	exists, err := checkOutFile(p) // again: the file can have changed while the request waited
+	if err != nil {
+		return err
+	}
+	if exists {
 		if err := os.Remove(p.OutFile); err != nil { // recreate, so the requested mode applies
 			return err
 		}
