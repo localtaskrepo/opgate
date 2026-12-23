@@ -207,7 +207,8 @@ func (b *Broker) Revoke(tag string, stop bool) (Activity, int, error) {
 	}
 	a.Revoked = true
 	if a.Kind == "daily" { // an autoloaded key stays unloaded until the owner restores it with a passkey
-		b.revokedRefs[a.Ref] = true
+		b.revokes++
+		b.revokedRefs[a.Ref] = b.revokes
 	}
 	var run *standingRun
 	if a.Kind == "standing" { // until the owner changes the rule; for good: delete it from the control item

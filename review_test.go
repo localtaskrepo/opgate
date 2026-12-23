@@ -303,6 +303,115 @@ func TestRevokedAutoloadKeyNeedsThePasskey(t *testing.T) {
 	}
 }
 
+// revokedKey is an env with an enrolled passkey and an autoloaded key revoked on the phone; tag is its activity.
+func revokedKey(t *testing.T) (e *env, a *authenticator, ref, pemKey, tag string) {
+	t.Helper()
+	e, a = newEnv(t), newAuthenticator("approve.example")
+	e.enroll(a)
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	block, _ := ssh.MarshalPrivateKey(priv, "agent")
+	ref, pemKey = "op://Agents/opgate build key/private key", string(pem.EncodeToMemory(block))
+	e.store.set(ref, pemKey)
+	e.store.set("op://Agents/opgate/autoload", ref)
+	e.b.autoload(context.Background())
+	k, ok := e.b.keys.LoadedRef(ref)
+	if !ok {
+		t.Fatal("key not autoloaded")
+	}
+	act := e.b.recordUse("daily", Activity{Kind: "daily", Title: "Build key", Ref: ref, KeyFP: k.FP}, Use{Time: time.Now()})
+	if _, _, err := e.b.Revoke(act.Tag, false); err != nil {
+		t.Fatal(err)
+	}
+	return e, a, ref, pemKey, act.Tag
+}
+
+// restore asks for the revoked key again and approves it with the passkey.
+func (e *env) restore(a *authenticator, ref string) Result {
+	e.t.Helper()
+	r, err := e.b.requestRestore(ref)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.approve(a, r, "", 0x05)
+	return e.b.Wait(context.Background(), r)
+}
+
+// stillRevoked checks that the key is off, reload skips it and the overview offers to load it.
+func (e *env) stillRevoked(ref string) {
+	e.t.Helper()
+	e.b.autoload(context.Background()) // what `opgate reload` does
+	if e.b.keys.HasRef(ref) {
+		e.t.Error("a revoked key is loaded")
+	}
+	if _, page := e.getPage("/"); !strings.Contains(page, "Build key is revoked") {
+		e.t.Error("the overview doesn't offer to load the key again")
+	}
+}
+
+func TestFailedRestoreKeepsTheKeyRevoked(t *testing.T) {
+	e, a, ref, pemKey, _ := revokedKey(t)
+	fail := func(what string) {
+		t.Helper()
+		if res := e.restore(a, ref); res.Status != "error" {
+			t.Fatalf("%s: restore %s, want error", what, res.Status)
+		}
+	}
+	e.store.mu.Lock()
+	delete(e.store.v, ref)
+	e.store.mu.Unlock()
+	fail("unreadable key")
+	e.store.set(ref, "not a key")
+	fail("not a private key")
+	e.store.set(ref, pemKey)
+	e.stillRevoked(ref)
+
+	if res := e.restore(a, ref); res.Status != "approved" || !e.b.keys.HasRef(ref) {
+		t.Fatalf("second restore: %s %s", res.Status, res.Error)
+	}
+	if _, err := e.b.requestRestore(ref); err == nil {
+		t.Error("still revoked after a successful restore")
+	}
+}
+
+// A revoke that arrives while 1Password is read for a restore or a reload wins.
+func TestRevokeDuringLoadWins(t *testing.T) {
+	during := func(t *testing.T, e *env, ref, tag string, keyRead int, load func()) { // keyRead: which read is the key's
+		reads := 0
+		e.store.resolve = func() {
+			if reads++; reads != keyRead {
+				return
+			}
+			if _, _, err := e.b.Revoke(tag, false); err != nil {
+				t.Error(err)
+			}
+		}
+		load()
+		e.store.resolve = nil
+		e.stillRevoked(ref)
+	}
+	t.Run("restore", func(t *testing.T) {
+		e, a, ref, _, tag := revokedKey(t)
+		r, err := e.b.requestRestore(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		during(t, e, ref, tag, 1, func() { e.b.decide(r, Result{Status: "approved"}) })
+		if res := e.b.Wait(context.Background(), r); res.Status != "error" {
+			t.Errorf("restore: %s, want error", res.Status)
+		}
+		if res := e.restore(a, ref); res.Status != "approved" || !e.b.keys.HasRef(ref) {
+			t.Errorf("next restore: %s %s", res.Status, res.Error)
+		}
+	})
+	t.Run("reload", func(t *testing.T) {
+		e, a, ref, _, tag := revokedKey(t)
+		e.restore(a, ref)
+		k, _ := e.b.keys.LoadedRef(ref)
+		e.b.keys.Remove(k.FP)                                                    // reload has to read it again
+		during(t, e, ref, tag, 2, func() { e.b.autoload(context.Background()) }) // after the autoload field
+	})
+}
+
 func TestNewGrantAfterRevokeIsRevokableAgain(t *testing.T) {
 	e := newEnv(t)
 	a := newAuthenticator("approve.example")

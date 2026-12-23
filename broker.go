@@ -144,7 +144,8 @@ type Broker struct {
 
 	activity     map[string]*Activity // uses after an approval, by internal key (activity.go)
 	activityTags map[string]string    // random tag (page, notifications) -> internal key
-	revokedRefs  map[string]bool      // autoloaded keys revoked on the phone: not loaded again by reload
+	revokedRefs  map[string]int       // autoloaded keys revoked on the phone, each with its revoke's number: not loaded again by reload
+	revokes      int                  // the last number given in revokedRefs
 	revokedRules map[string]string    // standing rules revoked on the phone: name -> the version revoked (standing.go)
 	revokedAt    map[string]uint64    // the read of the field that revokedRules' version came from (revokePending: not yet)
 	revokedRead  bool                 // revokedRules was read from the secret box (stBox)
@@ -200,7 +201,7 @@ func newBroker(cfg Config, store SecretStore, n Notifier, keys *Agent, audit *Au
 		return nil, err
 	}
 	return &Broker{cfg: cfg, store: store, notify: n, keys: keys, hosts: sshHostKeys, wa: wa, audit: audit, now: time.Now,
-		pending: map[string]*Request{}, grants: map[string]*grant{}, revokedRefs: map[string]bool{},
+		pending: map[string]*Request{}, grants: map[string]*grant{}, revokedRefs: map[string]int{},
 		revokedRules: map[string]string{}, ended: map[string]ended{}}, nil
 }
 
@@ -546,13 +547,9 @@ func (b *Broker) finish(r *Request, res Result) {
 			}
 		case KindRestore:
 			b.mu.Lock()
-			delete(b.revokedRefs, r.Refs[0])
+			revoke := b.revokedRefs[r.Refs[0]]
 			b.mu.Unlock()
-			key, err := b.store.Resolve(ctx, r.Refs[0])
-			if err == nil {
-				err = b.keys.AddKey(key, r.Refs[0], 0, nil)
-			}
-			if err != nil {
+			if err := b.loadAutoKey(ctx, r.Refs[0], revoke); err != nil {
 				res = Result{Status: "error", Error: fmt.Sprintf("loading %s: %v", r.Refs[0], err)}
 			}
 		case KindSSH:
@@ -684,7 +681,7 @@ func (b *Broker) upstreamUsed(comment string, ps []proc) {
 // requestRestore asks the owner (passkey) to load a revoked autoloaded key again; the page sends them there.
 func (b *Broker) requestRestore(ref string) (*Request, error) {
 	b.mu.Lock()
-	revoked := b.revokedRefs[ref]
+	revoked := b.revokedRefs[ref] != 0
 	b.mu.Unlock()
 	if !revoked {
 		return nil, errors.New("that key isn't revoked")

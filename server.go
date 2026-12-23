@@ -523,7 +523,7 @@ func (b *Broker) autoload(ctx context.Context) {
 	}
 	for _, ref := range fieldLines(raw) {
 		b.mu.Lock()
-		revoked := b.revokedRefs[ref]
+		revoked := b.revokedRefs[ref] != 0
 		b.mu.Unlock()
 		if revoked {
 			log.Printf("autoload %s: revoked on the phone; load it again from its activity page", ref)
@@ -532,17 +532,32 @@ func (b *Broker) autoload(ctx context.Context) {
 		if b.keys.HasRef(ref) {
 			continue
 		}
-		key, err := b.store.Resolve(ctx, ref)
-		if err == nil {
-			err = b.keys.AddKey(key, ref, 0, nil)
-		}
-		if err != nil {
+		if err := b.loadAutoKey(ctx, ref, 0); err != nil {
 			log.Printf("autoload %s: %v", ref, err)
 			continue
 		}
 		log.Printf("autoload: loaded %s", ref)
 		b.changes.publish()
 	}
+}
+
+// loadAutoKey loads an autoloaded key and only then ends its revoke (its number in revokedRefs; 0: not revoked).
+// A revoke that arrived since the caller read that number wins: the key stays off.
+func (b *Broker) loadAutoKey(ctx context.Context, ref string, revoke int) error {
+	key, err := b.store.Resolve(ctx, ref)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock() // held while loading: a later Revoke finds the key loaded and removes it
+	defer b.mu.Unlock()
+	if b.revokedRefs[ref] != revoke {
+		return errors.New("revoked on the phone while it was loading")
+	}
+	if err := b.keys.AddKey(key, ref, 0, nil); err != nil {
+		return err
+	}
+	delete(b.revokedRefs, ref)
+	return nil
 }
 
 // fieldLines splits a control item's field with one entry per line (item titles and paths may contain spaces).

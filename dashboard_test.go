@@ -381,7 +381,7 @@ func TestOverviewRestoreOnlyForRevokedKeys(t *testing.T) {
 	if code, _ := e.post("/restore", []byte(`{"ref":"op://Agents/opgate server key/private key"}`)); code == 200 {
 		t.Error("restore offered for a key that isn't revoked")
 	}
-	e.b.revokedRefs["op://Agents/opgate build key/private key"] = true
+	e.b.revokedRefs["op://Agents/opgate build key/private key"] = 1
 	_, page := e.getPage("/")
 	if !strings.Contains(page, "Build key is revoked") || !strings.Contains(page, `data-ref="op://Agents/opgate build key/private key"`) &&
 		!strings.Contains(page, `data-ref="op:&#x2F;&#x2F;Agents&#x2F;opgate build key&#x2F;private key"`) {

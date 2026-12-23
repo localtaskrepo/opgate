@@ -173,7 +173,7 @@ func TestPasskeyCache(t *testing.T) {
 func TestRestoreOncePerKey(t *testing.T) {
 	e := newEnv(t)
 	ref := "op://Agents/opgate build key/private key"
-	e.b.revokedRefs[ref] = true
+	e.b.revokedRefs[ref] = 1
 	r1, err := e.b.requestRestore(ref)
 	if err != nil {
 		t.Fatal(err)

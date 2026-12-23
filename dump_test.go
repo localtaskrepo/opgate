@@ -131,7 +131,7 @@ func TestDumpOverview(t *testing.T) {
 	r := e.ask(cfReq)
 	e.approve(a, r, "15m", 0x05)
 	e.ask(RequestIn{Kind: KindSSH, Refs: []string{"op://Agents/opgate server key/private key"}, Reason: "Read the dnsmasq config on the router"})
-	e.b.revokedRefs["op://Agents/opgate build key/private key"] = true
+	e.b.revokedRefs["op://Agents/opgate build key/private key"] = 1
 	e.store.set("op://Agents/Example key/credential", "fixture") // a running proxied command (OPGA-9: hosts with ports)
 	px := e.ask(RequestIn{Kind: KindSecrets, Refs: []string{"op://Agents/Example key/credential"}, Reason: "Check the example API before release",
 		Proxy: &ProxySpec{Hosts: []string{"api.example.com", "sandbox.example.com:8443"}}})

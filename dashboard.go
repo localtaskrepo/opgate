@@ -465,10 +465,8 @@ func (b *Broker) attentionNow(d *dashData, now time.Time) {
 	}
 	b.mu.Lock()
 	var revoked []string
-	for ref, on := range b.revokedRefs {
-		if on {
-			revoked = append(revoked, ref)
-		}
+	for ref := range b.revokedRefs {
+		revoked = append(revoked, ref)
 	}
 	b.mu.Unlock()
 	slices.Sort(revoked)
