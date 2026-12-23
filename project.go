@@ -29,13 +29,17 @@ type project struct {
 	Name, Root string
 }
 
-// projectOf finds the repository holding dir: the nearest folder with .git or .tasks below the home folder.
+// projectOf finds the repository holding dir, on any volume: the nearest folder with .git or .tasks. The home folder
+// and / are never one, whatever they hold.
 func projectOf(dir string) project {
-	if dir == "" {
+	if !filepath.IsAbs(dir) {
 		return project{}
 	}
 	home, _ := os.UserHomeDir()
-	for d := filepath.Clean(dir); d != home && d != "/" && d != "." && strings.HasPrefix(d, home+"/"); d = filepath.Dir(d) {
+	if resolved, err := filepath.EvalSymlinks(home); err == nil { // macOS reports a process's folder as its real path
+		home = resolved
+	}
+	for d := filepath.Clean(dir); d != home && d != "/"; d = filepath.Dir(d) {
 		git, gerr := os.Lstat(filepath.Join(d, ".git"))
 		_, terr := os.Stat(filepath.Join(d, ".tasks"))
 		if gerr != nil && terr != nil {

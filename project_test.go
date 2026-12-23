@@ -62,6 +62,78 @@ func TestProjectOf(t *testing.T) {
 	}
 }
 
+// A repository on another volume counts like one below the home folder; the home folder itself never does.
+func TestProjectOfOutsideHome(t *testing.T) {
+	home := fakeHome(t)
+	out, _ := filepath.EvalSymlinks(t.TempDir())
+	// the home folder's own .git and .tasks (dotfiles, say) name nothing
+	mkfile(t, filepath.Join(home, ".tasks", "config.yml"), "ui:\n  name: Home\n")
+	os.MkdirAll(filepath.Join(home, ".git"), 0o755)
+	webapp := filepath.Join(home, "Development", "webapp")
+	mkfile(t, filepath.Join(webapp, ".tasks", "config.yml"), "ui:\n  name: Web App\n  icon: icon.png\n")
+	mkfile(t, filepath.Join(webapp, "icon.png"), "png")
+	at := func(parts ...string) string { return filepath.Join(append([]string{out}, parts...)...) }
+	mkfile(t, at("worktrees", "T-1", ".git"), "gitdir: "+filepath.Join(webapp, ".git", "worktrees", "T-1")+"\n")
+	os.MkdirAll(at("plain", ".git"), 0o755)
+	mkfile(t, at("named", ".tasks", "config.yml"), "ui:\n  name: Named\n")
+	mkfile(t, at("odd", ".git"), "not a gitdir\n")
+	mkfile(t, at("locked", ".git"), "gitdir: "+filepath.Join(webapp, ".git", "worktrees", "locked")+"\n")
+	if err := os.Chmod(at("locked", ".git"), 0); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]project{
+		at("worktrees", "T-1", "src"):    {Name: "Web App", Root: webapp},
+		at("plain", "src"):               {Name: "plain", Root: at("plain")},
+		at("named"):                      {Name: "Named", Root: at("named")},
+		at("odd"):                        {Name: "odd", Root: at("odd")},
+		at("locked"):                     {Name: "locked", Root: at("locked")},
+		at("worktrees"):                  {},
+		home:                             {},
+		filepath.Join(home, "Downloads"): {},
+		filepath.Dir(home):               {},
+		"/":                              {},
+		"plain":                          {},
+	} {
+		if got := projectOf(dir); got != want {
+			t.Errorf("projectOf(%s) = %+v, want %+v", dir, got, want)
+		}
+	}
+	if got := iconSource(projectOf(at("worktrees", "T-1")).Root); got != filepath.Join(webapp, "icon.png") {
+		t.Errorf("worktree icon %q", got)
+	}
+	// macOS reports real paths: a home folder reached through a symlink is still the home folder
+	link := at("homelink")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", link)
+	if got := projectOf(filepath.Join(home, "Downloads")); got != (project{}) {
+		t.Errorf("symlinked home: %+v", got)
+	}
+}
+
+// The agent's repository leads, the asking process's follows when it is another one, also across volumes.
+func TestProjectLabel(t *testing.T) {
+	home := fakeHome(t)
+	out, _ := filepath.EvalSymlinks(t.TempDir())
+	homelab, webapp := filepath.Join(home, "Development", "homelab"), filepath.Join(home, "Development", "webapp")
+	os.MkdirAll(filepath.Join(homelab, ".git"), 0o755)
+	os.MkdirAll(filepath.Join(webapp, ".git"), 0o755)
+	wt := filepath.Join(out, "T-1")
+	mkfile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(webapp, ".git", "worktrees", "T-1")+"\n")
+	for _, c := range []struct{ asking, agent, name, root string }{
+		{webapp, homelab, "homelab → webapp", homelab},
+		{wt, homelab, "homelab → webapp", homelab},
+		{wt, webapp, "webapp", webapp},
+		{wt, wt, "webapp", webapp},
+		{out, wt, "webapp", webapp},
+	} {
+		if name, root := projectLabel([]proc{{Cwd: c.asking}, {Cwd: c.agent}}, 1); name != c.name || root != c.root {
+			t.Errorf("asking %s, agent %s: %q %s, want %q %s", c.asking, c.agent, name, root, c.name, c.root)
+		}
+	}
+}
+
 func TestLotarUI(t *testing.T) {
 	dir := t.TempDir()
 	mkfile(t, filepath.Join(dir, ".tasks", "config.yml"), "# c\nui.icon: 'a.png'\nui:\n  logo: b.svg # comment\n  nested:\n    name: deeper\nissue:\n  name: other\n")
