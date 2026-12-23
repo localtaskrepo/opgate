@@ -429,7 +429,7 @@ func TestOverviewNumbersAndProblemsFromTheAuditLog(t *testing.T) {
 	if st.MedianApprove != "40 s" {
 		t.Errorf("median %q", st.MedianApprove)
 	}
-	if len(st.Top) == 0 || st.Top[0].Name != "Cloudflare" || st.Top[0].N != 4 {
+	if len(st.Top) == 0 || st.Top[0].Name != "Cloudflare" || st.Top[0].N != 2 { // the approval and the reuse
 		t.Errorf("top %+v", st.Top)
 	}
 	var titles []string
@@ -451,6 +451,39 @@ func TestOverviewNumbersAndProblemsFromTheAuditLog(t *testing.T) {
 	writeTestSnapshot(t, e, now.Add(-4*24*time.Hour))
 	if _, page = e.getPage("/"); !strings.Contains(page, "Credential check not running") {
 		t.Error("stale snapshot not flagged")
+	}
+}
+
+// "Most used" counts what was released: a request that wasn't approved is no use, nor is saving a value.
+func TestMostUsedLeavesOutWhatWasNotReleased(t *testing.T) {
+	e := overviewEnv(t)
+	now := time.Now()
+	var log strings.Builder
+	line := func(id, event, kind, item, detail string) {
+		fmt.Fprintf(&log, `{"time":%q,"id":%q,"event":%q,"kind":%q,"refs":["op://Agents/%s/credential"],"detail":%q}`+"\n",
+			now.Add(-time.Hour).Format(time.RFC3339), id, event, kind, item, detail)
+	}
+	for _, r := range []struct{ item, kind, outcome, detail string }{
+		{"Denied", KindSecrets, "denied", ""},
+		{"Expired", KindSecrets, "expired", ""},
+		{"Cancelled", KindSecrets, "error", "client went away"},
+		{"Failed", KindSecrets, "error", "field not found"},
+		{"Stored", KindStore, "approved", ""},
+		{"Released", KindSecrets, "approved", ""},
+	} {
+		line(r.item, "asked", r.kind, r.item, "")
+		line(r.item, r.outcome, r.kind, r.item, r.detail)
+	}
+	line("Waiting", "asked", KindSecrets, "Waiting", "")
+	if err := os.WriteFile(e.b.cfg.AuditLog, []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := e.b.auditFacts(now, nil)
+	if st.Outcomes != "2 approved · 1 denied · 1 expired · 1 failed · 1 cancelled" || st.Requests != 7 {
+		t.Errorf("numbers %+v", st)
+	}
+	if len(st.Top) != 1 || st.Top[0].Name != "Released" || st.Top[0].N != 1 {
+		t.Errorf("top %+v, want only Released, once", st.Top)
 	}
 }
 

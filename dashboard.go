@@ -651,12 +651,12 @@ func (b *Broker) auditFacts(now time.Time, dismissed map[string]time.Time) (stat
 		case "asked":
 			st.Requests++
 			asked[l.ID] = l.Time
-			uses = l.Kind != KindStore
 			if l.By != "page" {
 				agent().Requests++
 			}
 		case "approved":
 			st.Approved++
+			uses = l.Kind != KindStore // released now; when asked it may still be denied or fail
 			if t, ok := asked[l.ID]; ok {
 				lat = append(lat, l.Time.Sub(t))
 			}
