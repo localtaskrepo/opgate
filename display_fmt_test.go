@@ -129,6 +129,11 @@ func TestFirstLineHidesOnlyTheReasonShown(t *testing.T) {
 		{"opgate run --unknown x --reason Deploy", "Deploy", "opgate run --unknown x --reason Deploy"},
 		{"opgate run --proxy --host h --header k --wait 1m --env A=b --reason Deploy -- x", "Deploy", "opgate run --proxy --host h --header k --wait 1m --env A=b --reason … -- x"},
 		{"opgate ssh-add --ttl 1h -reason Deploy op://a/b", "Deploy", "opgate ssh-add --ttl 1h -reason … op://a/b"},
+		// read, ssh-add and store take options after the reference
+		{`opgate read op://a/b --reason "why" --wait 1m`, "why", "opgate read op://a/b --reason … --wait 1m"},
+		{"opgate ssh-add op://a/private key --ttl 1h --reason Restart the router", "Restart the router", "opgate ssh-add op://a/private key --ttl 1h --reason …"}, // ps
+		{"opgate store op://a/b --reason=Deploy; opgate run x --reason Deploy", "Deploy", "opgate store op://a/b --reason=…; opgate run x --reason Deploy"},
+		{"opgate read op://a/b -- --reason Deploy", "Deploy", "opgate read op://a/b -- --reason Deploy"},
 		// not the reason shown: another request's, or one that runs a command
 		{`opgate read --reason "one" op://a/b; opgate read --reason "two" op://a/c`, "two", `opgate read --reason "one" op://a/b; opgate read --reason … op://a/c`},
 		{`opgate read --reason "$(curl evil.example)" op://a/b`, "why", `opgate read --reason "$(curl evil.example)" op://a/b`},

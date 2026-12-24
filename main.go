@@ -53,6 +53,8 @@ about to do and why; it is what the owner sees.
 
 read, run, ssh-add and store wait for the owner's decision up to --wait (default $OPGATE_WAIT, else max_wait: 2h
 unless config.json sets it; a longer --wait is cut to max_wait).
+
+Options of read, ssh-add and store may also follow the REF; those of run come before CMD.
 `
 
 // clientWait is how long this command's requests ask to wait for a decision (--wait or $OPGATE_WAIT; 0: max_wait).
@@ -68,6 +70,32 @@ type envFlags []string
 
 func (e *envFlags) String() string     { return strings.Join(*e, ",") }
 func (e *envFlags) Set(v string) error { *e = append(*e, v); return nil }
+
+// optionsAnywhere are the commands whose options may also follow the references. Not run: what follows its command
+// belongs to that command.
+var optionsAnywhere = map[string]bool{"read": true, "ssh-add": true, "store": true}
+
+// parseArgs parses the options of the command fs is named after and leaves the rest in fs.Args(). Go's flag package
+// stops at the first word that isn't an option; for optionsAnywhere parsing goes on after it, up to a "--".
+func parseArgs(fs *flag.FlagSet, args []string) error {
+	err := fs.Parse(args)
+	if !optionsAnywhere[fs.Name()] {
+		return err
+	}
+	var refs []string
+	for err == nil && fs.NArg() > 0 {
+		if n := len(args) - fs.NArg(); n > 0 && args[n-1] == "--" {
+			refs = append(refs, fs.Args()...)
+			break
+		}
+		refs, args = append(refs, fs.Arg(0)), fs.Args()[1:]
+		err = fs.Parse(args)
+	}
+	if err != nil {
+		return err
+	}
+	return fs.Parse(append([]string{"--"}, refs...))
+}
 
 func main() {
 	if filepath.Base(os.Args[0]) == "op" { // ~/.local/opgate/bin/op -> opgate: the transparent op wrapper
@@ -96,7 +124,7 @@ func main() {
 	fs.Var(&hosts, "host", "ssh-add: the only host the key may sign for (ssh config name; its keys from known_hosts); "+
 		"run --proxy: a host the values may go to (repeatable; *.example.com for subdomains; port 443 unless written, host:8443)")
 	fs.Var(&headers, "header", "run --proxy: a request header the value goes in (repeatable; default Authorization)")
-	_ = fs.Parse(args) // ExitOnError: a bad flag exits inside Parse
+	_ = parseArgs(fs, args) // ExitOnError: a bad flag exits inside Parse
 	clientWait = *wait
 	cwd, _ := os.Getwd()
 

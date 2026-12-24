@@ -193,7 +193,7 @@ var optionTakesValue = map[string]bool{"reason": true, "env": true, "host": true
 const (
 	atStart       = iota // before the program
 	atSubcommand         // after opgate or op
-	atOption             // opgate's options, up to the first word that isn't one, as Go's flag package reads them
+	atOption             // opgate's options, up to where parseArgs (main.go) stops reading them
 	atOptionValue        // the value of an option
 	atReason             // the value of --reason
 	atRest               // arguments of any other command: never touched
@@ -212,7 +212,7 @@ func elideReason(cmd, unquoted string, shown func(value string) bool) string {
 		}
 	}
 	option := func(from, to int) {
-		if unquoted != "" && strings.HasPrefix(cmd[from:], unquoted+" ") {
+		if unquoted != "" && strings.HasPrefix(cmd[from:]+" ", unquoted+" ") {
 			b.WriteString(cmd[done:from] + "…")
 			done = from + len(unquoted)
 			pos = done
@@ -220,7 +220,7 @@ func elideReason(cmd, unquoted string, shown func(value string) bool) string {
 		}
 		elide(from, to)
 	}
-	at := atStart
+	at, prog, anywhere := atStart, "", false // anywhere: options may follow the references
 	for {
 		loc := cmdToken.FindStringIndex(cmd[pos:])
 		if loc == nil {
@@ -243,10 +243,12 @@ func elideReason(cmd, unquoted string, shown func(value string) bool) string {
 		case at == atStart && tok == "export":
 		case at == atStart:
 			at = atRest
-			if prog := path.Base(tok); prog == "opgate" || prog == "op" {
+			if prog = path.Base(tok); prog == "opgate" || prog == "op" {
 				at = atSubcommand
 			}
-		case at == atSubcommand, at == atOptionValue:
+		case at == atSubcommand:
+			at, anywhere = atOption, prog == "opgate" && optionsAnywhere[tok]
+		case at == atOptionValue:
 			at = atOption
 		case at == atReason:
 			option(from, to)
@@ -255,6 +257,7 @@ func elideReason(cmd, unquoted string, shown func(value string) bool) string {
 			name, _, inline := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(tok, "-"), "-"), "=")
 			takesValue, known := optionTakesValue[name]
 			switch {
+			case anywhere && tok[0] != '-': // a reference
 			case !known || tok[0] != '-':
 				at = atRest
 			case name == "reason" && inline:
