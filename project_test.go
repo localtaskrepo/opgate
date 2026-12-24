@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -208,7 +209,7 @@ func TestProjectIconServed(t *testing.T) {
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	mkfile(t, filepath.Join(root, "logo.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#fff"/></svg>`)
 	mkfile(t, filepath.Join(root, ".tasks", "config.yml"), "ui:\n  logo: logo.svg\n")
-	c := &iconCache{byFile: map[string]string{}, images: map[string][]byte{}}
+	c := newIconCache()
 	u := c.url(root)
 	if !strings.HasPrefix(u, "/project-icon/") || c.url(root) != u {
 		t.Fatalf("url %q", u)
@@ -229,6 +230,40 @@ func TestProjectIconServed(t *testing.T) {
 	if rec.Code != 404 {
 		t.Errorf("unknown icon: %d", rec.Code)
 	}
+}
+
+// A failed rendering is tried again after a pause, not on every call: sips can fail for a moment, and a file that never
+// renders must not start it on each page load.
+func TestProjectIconRetried(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	mkfile(t, filepath.Join(root, "logo.svg"), `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#000"/></svg>`)
+	mkfile(t, filepath.Join(root, ".tasks", "config.yml"), "ui:\n  logo: logo.svg\n")
+	tmp := t.TempDir()
+	missing := filepath.Join(tmp, "missing")
+	synctest.Test(t, func(t *testing.T) {
+		c := newIconCache()
+		for _, try := range []string{"first", "second"} {
+			t.Setenv("TMPDIR", missing) // no temporary folder: rendering fails
+			if u := c.url(root); u != "" {
+				t.Fatalf("%s try: rendered without a temporary folder: %q", try, u)
+			}
+			t.Setenv("TMPDIR", tmp) // from here a rendering would work, so "" means none was started
+			time.Sleep(iconRetry - time.Second)
+			if u := c.url(root); u != "" {
+				t.Errorf("%s try: rendered again within the pause: %q", try, u)
+			}
+			time.Sleep(time.Second)
+		}
+		u := c.url(root)
+		if !strings.HasPrefix(u, "/project-icon/") {
+			t.Fatalf("after the pause: %q", u)
+		}
+		t.Setenv("TMPDIR", missing)
+		time.Sleep(2 * iconRetry)
+		if got := c.url(root); got != u {
+			t.Errorf("a rendered icon is kept: %q, want %q", got, u)
+		}
+	})
 }
 
 // The project leads the title; the script isn't repeated; the folder only shows when no project is known.

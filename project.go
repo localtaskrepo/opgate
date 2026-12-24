@@ -175,13 +175,21 @@ func iconSource(root string) string {
 // so the page only hands out images opgate rendered itself.
 const iconSize = 192
 
+// iconRetry is the pause before an image that couldn't be rendered is tried again.
+const iconRetry = 5 * time.Minute
+
 type iconCache struct {
 	mu     sync.Mutex
-	byFile map[string]string // source path + mtime + size -> hash ("" if it couldn't be rendered)
-	images map[string][]byte // hash -> PNG
+	byFile map[string]string    // source path + mtime + size -> hash
+	failed map[string]time.Time // the same key -> when rendering last failed
+	images map[string][]byte    // hash -> PNG
 }
 
-var projectIcons = &iconCache{byFile: map[string]string{}, images: map[string][]byte{}}
+func newIconCache() *iconCache {
+	return &iconCache{byFile: map[string]string{}, failed: map[string]time.Time{}, images: map[string][]byte{}}
+}
+
+var projectIcons = newIconCache()
 
 // url returns the icon's path for a repository ("" without one, or when it can't be rendered).
 func (c *iconCache) url(root string) string {
@@ -199,22 +207,23 @@ func (c *iconCache) url(root string) string {
 	key := src + "|" + st.ModTime().String() + "|" + strconv.FormatInt(st.Size(), 10)
 	c.mu.Lock()
 	h, ok := c.byFile[key]
+	failed, tried := c.failed[key]
 	c.mu.Unlock()
 	if !ok {
+		if tried && time.Since(failed) < iconRetry {
+			return ""
+		}
 		png, err := renderIcon(src)
-		if err == nil {
-			sum := sha256.Sum256(png)
-			h = hex.EncodeToString(sum[:12])
-		}
 		c.mu.Lock()
-		c.byFile[key] = h
-		if h != "" {
-			c.images[h] = png
+		defer c.mu.Unlock()
+		if err != nil {
+			c.failed[key] = time.Now()
+			return ""
 		}
-		c.mu.Unlock()
-	}
-	if h == "" {
-		return ""
+		sum := sha256.Sum256(png)
+		h = hex.EncodeToString(sum[:12])
+		c.byFile[key], c.images[h] = h, png
+		delete(c.failed, key)
 	}
 	return "/project-icon/" + h + ".png"
 }
