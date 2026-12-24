@@ -717,6 +717,7 @@ func TestCredsMainEndToEnd(t *testing.T) {
 	}}
 	b, _ := json.Marshal(reg)
 	regPath := writeFile(t, dir, "credentials.json", string(b))
+	setRegistry(t, regPath)
 	writeFile(t, dir, "audit.jsonl", `{"time":"2026-11-02T09:00:00-08:00","event":"granted","refs":["op://Agents/cf/credential"]}`+"\n")
 	t.Setenv("OPGATE_CREDS_DIR", dir)
 	old := credsNow
@@ -836,6 +837,77 @@ func TestCredsMainJSON(t *testing.T) {
 		{"id":"b","title":"Used","tier":"A","store":"op://Agents/cf/credential","used_by":["z"]}]}`)
 	if out, _ = run("unused", "2", "--json"); strings.TrimSpace(out) != "[]" {
 		t.Errorf("nothing unused: %q, want an empty array", out)
+	}
+}
+
+// Only a check of the build's registry is saved (state, change log, snapshot): the overview reads the snapshot.
+func TestCredsMainSavesOnlyTheRegistry(t *testing.T) {
+	regDir := t.TempDir()
+	entry := func(id string) string {
+		return `{"credentials":[{"id":"` + id + `","title":"T","tier":"B","store":"x","used_by":["y"],"expires":"2026-11-10"}]}`
+	}
+	registry := writeFile(t, regDir, "main.json", entry("alpha"))
+	other := writeFile(t, regDir, "other.json", entry("gamma"))
+	link := filepath.Join(regDir, "link.json")
+	if err := os.Symlink(registry, link); err != nil {
+		t.Fatal(err)
+	}
+	old := credsNow
+	credsNow = func() time.Time { return testNow }
+	t.Cleanup(func() { credsNow = old })
+	saved := func(dir string) string {
+		t.Helper()
+		var all strings.Builder
+		for _, name := range []string{"creds-latest.json", "creds-state.json", "creds.jsonl"} {
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if len(b) > 0 {
+				all.WriteString(name + ":\n" + string(b))
+			}
+		}
+		return all.String()
+	}
+	for _, c := range []struct {
+		name, registry string
+		args           []string
+		saves          bool
+	}{
+		{"the registry", registry, nil, true},
+		{"the registry named with --file", registry, []string{"--file", registry}, true},
+		{"the registry through a link", registry, []string{"--file", link}, true},
+		{"another file", registry, []string{"--file", other}, false},
+		{"a file, no registry in the build", "", []string{"--file", other}, false},
+		{"a file, the registry is missing", filepath.Join(regDir, "missing.json"), []string{"--file", other}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("OPGATE_CREDS_DIR", dir)
+			setRegistry(t, c.registry)
+			out, code := capture(t, func() int { return credsMain(append([]string{"--json"}, c.args...)) })
+			if code != 0 || !strings.Contains(out, `"expiring"`) {
+				t.Errorf("exit %d, output:\n%s", code, out)
+			}
+			got := saved(dir)
+			if !c.saves && got != "" {
+				t.Errorf("saved:\n%s", got)
+			}
+			if c.saves && strings.Count(got, "alpha") < 3 {
+				t.Errorf("not all three files saved:\n%s", got)
+			}
+		})
+	}
+
+	// a saved check of the registry stays as it was
+	dir := t.TempDir()
+	t.Setenv("OPGATE_CREDS_DIR", dir)
+	setRegistry(t, registry)
+	capture(t, func() int { return credsMain([]string{"--quiet"}) })
+	before := saved(dir)
+	capture(t, func() int { return credsMain([]string{"--quiet", "--file", other}) })
+	if after := saved(dir); before == "" || after != before {
+		t.Errorf("before:\n%s\nafter:\n%s", before, after)
 	}
 }
 

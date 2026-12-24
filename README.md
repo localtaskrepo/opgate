@@ -421,7 +421,9 @@ Tier A is a credential in 1Password (read only through opgate, never by a probe)
 a file. Probe types: `http`, `tls`, `rdap`, `grafana_sa`, `metric` (a Prometheus-style query against its
 `url`) and `command`; their fields are in `creds.go` (`Probe`). `opgate creds --help` lists the flags.
 With a registry, `install.sh` installs a daily check (`<OPGATE_ID>-creds`); the overview shows its last result.
-Without one, the overview says the check is off and shows no earlier result, not even one from `--file REGISTRY`.
+Without one, the overview says the check is off and shows no earlier result.
+`opgate creds --file FILE` checks another file without saving the result: the overview, `creds-state.json`
+and `creds.jsonl` stay as the last check of the registry left them.
 The registry is a report only and never feeds approvals.
 
 ## Develop

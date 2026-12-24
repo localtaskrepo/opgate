@@ -118,6 +118,14 @@ var statusCode = map[string]int{"ok": 0, "expiring": 1, "expired": 2, "invalid":
 // defaultRegistryPath is the registry this Mac's build names ("": none, opgate creds is off without --file).
 func defaultRegistryPath() string { return expand(credsReg) }
 
+// isRegistry reports whether path is the build's registry, also through a link or a relative path. Only its check is
+// saved: the overview and the change log are about that file.
+func isRegistry(path string) bool {
+	a, errA := os.Stat(path)
+	b, errB := os.Stat(defaultRegistryPath())
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
 func expand(p string) string {
 	if strings.HasPrefix(p, "~/") {
 		return home(p[2:])
@@ -966,9 +974,9 @@ const credsUsage = `opgate creds: the credential map (registry %s)
   opgate creds unused [DAYS]       credentials with no known use for DAYS (default 90): revoke candidates
   opgate creds validate            check the registry file only (no probes)
   flags: --json (not for validate)  --push VM_URL (metrics to VictoriaMetrics)  --lifecycle CSV (compare due dates)
-         --file REGISTRY  --quiet (no table; for the launch agent)
+         --file REGISTRY (another file: its result isn't saved)  --quiet (no table; for the launch agent)
 Status: ok, expiring (within warn_days, default 30), expired, invalid (the probe says no), unknown (nothing to check).
-Values are never printed. Changes are logged to %s.
+Values are never printed. Changes in the registry's credentials are logged to %s.
 `
 
 func credsMain(args []string) int {
@@ -1089,11 +1097,13 @@ func credsMain(args []string) int {
 		fmt.Printf("(%d of %d without a known use in %d days; \"-\" = no source records use)\n", len(unused), len(reports), days)
 		return 0
 	}
-	if _, err := logChanges(logPath, statePath, reports, now); err != nil {
-		fmt.Fprintln(os.Stderr, "opgate creds: log:", err)
-	}
-	if err := writeSnapshot(snapPath, reports, now); err != nil {
-		fmt.Fprintln(os.Stderr, "opgate creds: snapshot:", err)
+	if isRegistry(*file) {
+		if _, err := logChanges(logPath, statePath, reports, now); err != nil {
+			fmt.Fprintln(os.Stderr, "opgate creds: log:", err)
+		}
+		if err := writeSnapshot(snapPath, reports, now); err != nil {
+			fmt.Fprintln(os.Stderr, "opgate creds: snapshot:", err)
+		}
 	}
 	code := 0
 	if *push != "" {
