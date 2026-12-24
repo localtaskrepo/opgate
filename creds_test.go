@@ -778,6 +778,67 @@ func TestCredsMainEndToEnd(t *testing.T) {
 	}
 }
 
+// With --json stdout is one JSON document; what else there is to say goes to stderr.
+func TestCredsMainJSON(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("OPGATE_CREDS_DIR", dir)
+	regPath := writeFile(t, dir, "credentials.json", `{"credentials":[
+		{"id":"a","title":"Never used","tier":"B","store":"x","used_by":["y"],"expires":"2027-06-01","rotate":"notes.md","lifecycle":"missing-row"},
+		{"id":"b","title":"Used","tier":"A","store":"op://Agents/cf/credential","used_by":["z"]}]}`)
+	writeFile(t, dir, "audit.jsonl", `{"time":"2026-11-02T09:00:00-08:00","event":"granted","refs":["op://Agents/cf/credential"]}`+"\n")
+	csv := writeFile(t, dir, "lifecycle.csv", "id,title,last_done,interval_days,due\n")
+	old := credsNow
+	credsNow = func() time.Time { return testNow }
+	t.Cleanup(func() { credsNow = old })
+	run := func(args ...string) (stdout, stderr string) {
+		t.Helper()
+		stderr, _ = captureStderr(t, func() int {
+			var code int
+			if stdout, code = capture(t, func() int { return credsMain(append(args, "--file", regPath)) }); code != 0 {
+				t.Errorf("%v: exit %d", args, code)
+			}
+			return code
+		})
+		return stdout, stderr
+	}
+	parse := func(out string, v any) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(out), v); err != nil {
+			t.Errorf("not one JSON document: %v\n%s", err, out)
+		}
+	}
+	const diff = "calendar: a: calendar row missing-row does not exist\n"
+
+	var reports []Report
+	out, errOut := run("--json", "--lifecycle", csv)
+	parse(out, &reports)
+	if len(reports) != 2 || errOut != diff {
+		t.Errorf("check: %d reports, stderr %q", len(reports), errOut)
+	}
+	if out, errOut = run("--quiet", "--lifecycle", csv); out != diff || errOut != "" {
+		t.Errorf("--quiet: stdout %q, stderr %q", out, errOut)
+	}
+
+	var one CredView
+	out, _ = run("show", "a", "--json")
+	parse(out, &one)
+	if one.ID != "a" || one.Title != "Never used" || one.Store != "x" || one.Rotate != "notes.md" || one.Lifecycle != "missing-row" {
+		t.Errorf("show: %+v", one)
+	}
+
+	var unused []Report
+	out, _ = run("unused", "--json")
+	parse(out, &unused)
+	if len(unused) != 1 || unused[0].ID != "a" {
+		t.Errorf("unused: %+v", unused)
+	}
+	regPath = writeFile(t, dir, "used.json", `{"credentials":[
+		{"id":"b","title":"Used","tier":"A","store":"op://Agents/cf/credential","used_by":["z"]}]}`)
+	if out, _ = run("unused", "2", "--json"); strings.TrimSpace(out) != "[]" {
+		t.Errorf("nothing unused: %q, want an empty array", out)
+	}
+}
+
 // Without a registry in the build (credsReg) opgate creds is off; with one, a ~/ path is the user's home.
 func TestCredsRegistryBuildValue(t *testing.T) {
 	dir := t.TempDir()

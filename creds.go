@@ -726,7 +726,7 @@ type CredSnapshot struct {
 	Credentials []CredView `json:"credentials"`
 }
 
-// CredView is one credential on the overview page. Title, tier, status and dates are shown to anyone who can open the
+// CredView is one credential on the overview page and in `opgate creds show ID --json`. On the page title, tier, status and dates are shown to anyone who can open the
 // page; the rest only after a passkey check.
 type CredView struct {
 	ID         string    `json:"id"`
@@ -748,6 +748,13 @@ type CredView struct {
 	Lifecycle  string    `json:"lifecycle,omitempty"`
 }
 
+func credView(r Report) CredView {
+	c := r.Cred
+	return CredView{ID: r.ID, Title: c.Title, Tier: r.Tier, Status: r.Status, Expires: r.Expires, ExpiresSrc: r.ExpiresSrc,
+		LastUsed: r.LastUsed, LastSrc: r.LastSrc, Uses30d: r.Uses30d, Detail: r.Detail, Store: c.Store, UsedBy: c.UsedBy,
+		Scope: c.Scope, Created: c.Created, Rotate: c.Rotate, Revoke: c.Revoke, Lifecycle: c.Lifecycle}
+}
+
 func snapshotPath(cfg Config) string {
 	return filepath.Join(filepath.Dir(cfg.Socket), "creds-latest.json")
 }
@@ -756,11 +763,7 @@ func snapshotPath(cfg Config) string {
 func writeSnapshot(path string, reports []Report, now time.Time) error {
 	snap := CredSnapshot{Time: now}
 	for _, r := range reports {
-		c := r.Cred
-		snap.Credentials = append(snap.Credentials, CredView{ID: r.ID, Title: c.Title, Tier: r.Tier, Status: r.Status,
-			Expires: r.Expires, ExpiresSrc: r.ExpiresSrc, LastUsed: r.LastUsed, LastSrc: r.LastSrc, Uses30d: r.Uses30d,
-			Detail: r.Detail, Store: c.Store, UsedBy: c.UsedBy, Scope: c.Scope, Created: c.Created, Rotate: c.Rotate,
-			Revoke: c.Revoke, Lifecycle: c.Lifecycle})
+		snap.Credentials = append(snap.Credentials, credView(r))
 	}
 	b, err := json.MarshalIndent(snap, "", " ")
 	if err != nil {
@@ -790,6 +793,11 @@ func day(t time.Time) string {
 		return "-"
 	}
 	return t.Local().Format("2006-01-02")
+}
+
+func printJSON(w io.Writer, v any) {
+	b, _ := json.MarshalIndent(v, "", " ")
+	fmt.Fprintln(w, string(b))
 }
 
 func printTable(w io.Writer, reports []Report) {
@@ -957,8 +965,8 @@ const credsUsage = `opgate creds: the credential map (registry %s)
   opgate creds show ID             everything about one credential (where it is, who uses it, how to rotate it)
   opgate creds unused [DAYS]       credentials with no known use for DAYS (default 90): revoke candidates
   opgate creds validate            check the registry file only (no probes)
-  flags: --json  --push VM_URL (metrics to VictoriaMetrics)  --lifecycle CSV (compare due dates)  --file REGISTRY
-         --quiet (no table; for the launch agent)
+  flags: --json (not for validate)  --push VM_URL (metrics to VictoriaMetrics)  --lifecycle CSV (compare due dates)
+         --file REGISTRY  --quiet (no table; for the launch agent)
 Status: ok, expiring (within warn_days, default 30), expired, invalid (the probe says no), unknown (nothing to check).
 Values are never printed. Changes are logged to %s.
 `
@@ -1047,7 +1055,12 @@ func credsMain(args []string) int {
 			fmt.Fprintln(os.Stderr, "opgate creds: no credential", pos[1])
 			return 1
 		}
-		printShow(os.Stdout, checkAll(ctx, one, pr, cfg.AuditLog)[0])
+		r := checkAll(ctx, one, pr, cfg.AuditLog)[0]
+		if *asJSON {
+			printJSON(os.Stdout, credView(r))
+		} else {
+			printShow(os.Stdout, r)
+		}
 		return 0
 	}
 	days := 90
@@ -1060,14 +1073,20 @@ func credsMain(args []string) int {
 	reports := checkAll(ctx, reg, pr, cfg.AuditLog)
 	now := pr.now()
 	if sub == "unused" {
-		n := 0
+		unused := []Report{} // not nil: --json prints an empty array
 		for _, r := range reports {
 			if r.LastUsed.IsZero() || now.Sub(r.LastUsed) > time.Duration(days)*24*time.Hour {
-				fmt.Printf("%-28s last used %s %s\n", r.ID, day(r.LastUsed), r.LastSrc)
-				n++
+				unused = append(unused, r)
 			}
 		}
-		fmt.Printf("(%d of %d without a known use in %d days; \"-\" = no source records use)\n", n, len(reports), days)
+		if *asJSON {
+			printJSON(os.Stdout, unused)
+			return 0
+		}
+		for _, r := range unused {
+			fmt.Printf("%-28s last used %s %s\n", r.ID, day(r.LastUsed), r.LastSrc)
+		}
+		fmt.Printf("(%d of %d without a known use in %d days; \"-\" = no source records use)\n", len(unused), len(reports), days)
 		return 0
 	}
 	if _, err := logChanges(logPath, statePath, reports, now); err != nil {
@@ -1089,14 +1108,17 @@ func credsMain(args []string) int {
 			fmt.Fprintln(os.Stderr, "opgate creds: lifecycle:", err)
 			code = 1
 		}
+		out := os.Stdout
+		if *asJSON {
+			out = os.Stderr // stdout is the JSON document only
+		}
 		for _, d := range diffs {
-			fmt.Println("calendar:", d)
+			fmt.Fprintln(out, "calendar:", d)
 		}
 	}
 	switch {
 	case *asJSON:
-		b, _ := json.MarshalIndent(reports, "", " ")
-		fmt.Println(string(b))
+		printJSON(os.Stdout, reports)
 	case !*quiet:
 		printTable(os.Stdout, reports)
 		if plain {
