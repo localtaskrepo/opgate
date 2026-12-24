@@ -239,6 +239,15 @@ At the Mac, signed in as the user opgate runs for:
    unanswered, the Mac asleep: -25320), the install stops and the running opgate keeps its keys: restarting would
    leave opgate without its token and no agent could sign.
 
+   Right before the restart, the new build gets the store once more, without a second approval
+   (`opgate handover --final`), so a Revoke or a setting you changed since the approval also holds in the new build.
+   From then until the restart the running opgate saves nothing: a Revoke in those seconds works at once, but the
+   page says that it holds only until opgate restarts; revoke again after the restart. If the install fails there, the
+   running opgate ends after 30 seconds and launchd starts it again. A new build can't run with a copy from an install
+   that didn't finish; run `./install.sh` again and it gets a new one, with a new push if opgate restarted since. A
+   copy made at the Mac, or from an opgate without `--final`, can't be updated: if the store changed since, the
+   install stops, and you run `./install.sh` again.
+
    For unattended upgrades, `./install.sh --phone-only` asks only on the phone and never opens the keychain prompt at
    the Mac: when no running opgate can hand over, it stops. When the new build can't get or read its keychain item,
    the last line on stderr is `not installed: <why>; opgate keeps running the old build` (exit 1), with or without the

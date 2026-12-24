@@ -34,6 +34,15 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   that request, and only to a running process signed like itself whose executable is the build named in the request.
   The approval page shows the process chain, so a rebuild nobody started is a request to deny. Without a running
   opgate that can hand over (the first install), the new build reads the old item through the dialog at the Mac.
+- **A Revoke between the handover and the restart holds in the new build.** The approved store comes with a random
+  key, kept only in the new build's keychain item and in the running opgate's memory. Right before the restart the new
+  build shows the key and gets the store as it is then; a request without the key is refused. After that copy
+  the running opgate saves nothing and ends within about 30 seconds: a Revoke in that time takes the access away, but
+  the page says that it holds only until opgate restarts. Until the last copy, the new build's item is marked
+  unfinished and opgate refuses to run with it, so a copy left by a failed install can't bring back what was revoked
+  since. All of this is in keychain items and memory, in no file agents can write. Without a key (a copy made at
+  the Mac, or from an opgate without this step) the new build only compares the items' change times and stops
+  if another one is newer. That catches an ordinary change, but isn't proof against a program that alters those times.
 - **Build values** (public URL, passkey RP ID, allowed proxy addresses, control item) are compiled into the signed
   binary. Changing them is a rebuild, and a rebuild needs that approval.
 - **Notification settings and the Web Push key** are in the same keychain item, so agents can't read or silence

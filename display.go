@@ -187,7 +187,7 @@ var (
 // opgate's options (main.go) by whether the next word is their value. One missing here ends opgate's part of the
 // command, so what follows is shown.
 var optionTakesValue = map[string]bool{"reason": true, "env": true, "host": true, "header": true, "ttl": true, "wait": true,
-	"name": true, "proxy": false, "fresh": false}
+	"name": true, "proxy": false, "fresh": false, "final": false}
 
 // the part of a command that elideReason is in
 const (

@@ -47,6 +47,7 @@ type keychainStore struct {
 	mu  sync.Mutex
 	kc  kcBackend
 	own string // this build's account (ownAccount)
+	end bool   // the last copy went to the next build: nothing is saved any more (last)
 }
 
 var kcStore = &keychainStore{kc: realKeychain{}}
@@ -97,34 +98,46 @@ func storeAccount(a string) bool {
 // the token). Without an item of its own, the build reads the newest store item of another build (a prompt at the
 // Mac) and keeps a copy in its own, so it asks only once.
 func (s *keychainStore) readAll() (map[string][]byte, error) {
-	own := s.ownAccount()
-	raw, err := s.kc.get(own)
+	m, err := s.readOwn()
+	if err != nil || m != nil {
+		return m, err
+	}
+	m, from, err := s.readNewest()
 	if err != nil {
 		return nil, err
 	}
-	from := ""
-	if raw == nil {
-		if from, err = s.newest(); err != nil {
-			return nil, err
-		}
-		if from != "" {
-			if raw, err = s.kc.get(from); err != nil {
-				return nil, err
-			}
-		}
+	if m == nil {
+		return map[string][]byte{}, nil
+	}
+	if err := s.writeAll(m); err != nil {
+		log.Printf("keychain: copying %s into this build's item %s: %v", from, s.ownAccount(), err) // still usable this time
+	} else {
+		log.Printf("keychain: copied %s into this build's item %s", from, s.ownAccount())
+	}
+	return m, nil
+}
+
+// readOwn is this build's own item (nil: it has none).
+func (s *keychainStore) readOwn() (map[string][]byte, error) { return s.readItem(s.ownAccount()) }
+
+// readNewest is the newest store item of another build, without that build's install mark (nil: there is none).
+func (s *keychainStore) readNewest() (m map[string][]byte, from string, err error) {
+	if from, err = s.newest(); err != nil || from == "" {
+		return nil, "", err
+	}
+	m, err = s.readItem(from)
+	delete(m, installKeyBlob)
+	return m, from, err
+}
+
+func (s *keychainStore) readItem(account string) (map[string][]byte, error) {
+	raw, err := s.kc.get(account)
+	if err != nil || raw == nil {
+		return nil, err
 	}
 	m := map[string][]byte{}
-	if raw != nil {
-		if err := json.Unmarshal(raw, &m); err != nil {
-			return nil, fmt.Errorf("keychain store unreadable: %w", err)
-		}
-	}
-	if from != "" && raw != nil {
-		if err := s.kc.put(own, raw); err != nil {
-			log.Printf("keychain: copying %s into this build's item %s: %v", from, own, err) // still usable this time
-		} else {
-			log.Printf("keychain: copied %s into this build's item %s", from, own)
-		}
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("keychain store unreadable: %w", err)
 	}
 	return m, nil
 }
@@ -144,11 +157,39 @@ func (s *keychainStore) newest() (string, error) {
 	return best.Account, nil
 }
 
+// errUnfinished: this build's item is a copy from an install that didn't finish, so a Revoke since may be missing.
+var errUnfinished = errors.New("this build's keychain item is a copy from an unfinished install: run ./install.sh")
+
+// readFinished is readAll for running opgate, which must not use an unfinished copy.
+func (s *keychainStore) readFinished() (map[string][]byte, error) {
+	m, err := s.readAll()
+	if _, ok := m[installKeyBlob]; ok && err == nil {
+		return nil, errUnfinished
+	}
+	return m, err
+}
+
 // snapshot is everything in the store, for `opgate handover` (the running build gives it to a new one).
 func (s *keychainStore) snapshot() (map[string][]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.readAll()
+	return s.readFinished()
+}
+
+// last is snapshot for the build that replaces this one now: every save after it fails, so whoever changes something
+// is told instead of losing it.
+func (s *keychainStore) last() (map[string][]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.readFinished()
+	s.end = err == nil
+	return m, err
+}
+
+func (s *keychainStore) isOwn(build string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ownAccount() == keychainStoreAccount+"-"+build
 }
 
 // adopt writes a store handed over by the running build into this build's own item.
@@ -161,20 +202,86 @@ func (s *keychainStore) adopt(m map[string][]byte) error {
 	return s.writeAll(m)
 }
 
-// hasOwn: this build has its own item (it reads it without a prompt).
-func (s *keychainStore) hasOwn() (bool, error) {
+// adoptAnswer keeps the store in the running build's answer; final: it is complete, and opgate may run with it.
+func (s *keychainStore) adoptAnswer(res *Result, final bool) error {
+	var m map[string][]byte
+	if err := json.Unmarshal(res.Payload, &m); err != nil {
+		return fmt.Errorf("the running build's answer: %w", err)
+	}
+	if final {
+		delete(m, installKeyBlob)
+	} else if _, ok := m[installKeyBlob]; !ok && len(m) > 0 { // an older running build, without keys
+		m[installKeyBlob] = []byte{}
+	}
+	return s.adopt(m)
+}
+
+// ownCopy is what this build's own item is (read without a prompt).
+type ownCopy struct {
+	exists     bool
+	unfinished bool   // from an install that isn't finished (installKeyBlob)
+	key        string // for the last copy
+}
+
+func (s *keychainStore) ownCopy() (ownCopy, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	m, err := s.readOwn()
+	key, unfinished := m[installKeyBlob]
+	return ownCopy{exists: m != nil, unfinished: unfinished, key: string(key)}, err
+}
+
+// dropOwn deletes this build's own item. Only for a build that isn't the running one.
+func (s *keychainStore) dropOwn() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.kc.del(s.ownAccount())
+}
+
+// copyForInstall gives this build a copy of the newest other build's item (a prompt at the Mac), unless it has a
+// finished one.
+func (s *keychainStore) copyForInstall() error {
+	m, err := s.readOwn()
+	if err != nil {
+		return err
+	}
+	if _, unfinished := m[installKeyBlob]; m != nil && !unfinished {
+		return nil
+	}
+	m, _, err = s.readNewest()
+	if err != nil || m == nil { // nil: the first install, nothing to copy
+		return err
+	}
+	m[installKeyBlob] = []byte{}
+	return s.writeAll(m)
+}
+
+// finishUnchanged finishes a copy without a key, unless another build's item changed after it (or in the same second,
+// the times' precision).
+func (s *keychainStore) finishUnchanged() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.readOwn()
+	if err != nil || m == nil { // nil: the first install
+		return err
+	}
 	items, err := s.kc.list()
 	if err != nil {
-		return false, err
+		return err
 	}
+	var mine time.Time
 	for _, it := range items {
 		if it.Account == s.ownAccount() {
-			return true, nil
+			mine = it.Mod
 		}
 	}
-	return false, nil
+	for _, it := range items {
+		if storeAccount(it.Account) && it.Account != s.ownAccount() && !it.Mod.Before(mine) {
+			return fmt.Errorf("the running opgate's keychain item (%s) changed after this build's copy", it.Account)
+		}
+	}
+	delete(m, installKeyBlob)
+	return s.writeAll(m)
 }
 
 // prune deletes the items of builds older than this build's own item (serve, once this build has one). Items
@@ -211,7 +318,7 @@ func (s *keychainStore) prune() {
 func (s *keychainStore) load(name string) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, err := s.readAll()
+	m, err := s.readFinished()
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +341,7 @@ func (s *keychainStore) load(name string) ([]byte, error) {
 func (s *keychainStore) save(name string, b []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, err := s.readAll()
+	m, err := s.readFinished()
 	if err != nil {
 		return err
 	}
@@ -243,7 +350,10 @@ func (s *keychainStore) save(name string, b []byte) error {
 }
 
 func (s *keychainStore) writeAll(m map[string][]byte) error {
-	raw, _ := json.Marshal(m)
+	if s.end {
+		return errors.New("opgate is restarting with a new build, which has its store already: try again in a minute")
+	}
+	raw, _ := json.Marshal(m) // byte slices always encode
 	return s.kc.put(s.ownAccount(), raw)
 }
 
@@ -256,7 +366,12 @@ func (s *keychainStore) writeAll(m map[string][]byte) error {
 func keychainCheck(s *keychainStore, fresh bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.readAll()
+	var err error
+	if fresh {
+		_, err = s.readAll()
+	} else {
+		err = s.copyForInstall()
+	}
 	switch {
 	case err == nil:
 		return nil

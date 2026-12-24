@@ -11,7 +11,7 @@ import (
 
 // platformCommand runs the commands only macOS has: the token's bootstrap through 1Password's app, and a new
 // build's keychain handover and check (install.sh). ok is false for a command it doesn't know.
-func platformCommand(cmd string, fs *flag.FlagSet, fresh bool, cwd string) (ok bool, err error) {
+func platformCommand(cmd string, fs *flag.FlagSet, fresh, final bool, cwd string) (ok bool, err error) {
 	switch cmd {
 	case "bootstrap":
 		if fs.NArg() != 1 {
@@ -22,7 +22,13 @@ func platformCommand(cmd string, fs *flag.FlagSet, fresh bool, cwd string) (ok b
 			fmt.Println("opgate: service account token stored in the keychain and working")
 		}
 	case "handover":
-		if err = handover(cwd); errors.Is(err, errNoHandover) {
+		if final {
+			if err = finishHandover(kcStore, cwd, askService); err == nil {
+				fmt.Println("opgate: this build has everything the running one saved")
+			}
+			break
+		}
+		if err = handover(kcStore, cwd, askService); errors.Is(err, errNoHandover) {
 			fmt.Fprintln(os.Stderr, "opgate:", err)
 			os.Exit(3) // install.sh asks at the Mac instead, or stops with --phone-only
 		}

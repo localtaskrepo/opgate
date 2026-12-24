@@ -31,6 +31,12 @@ func secretBoxLockedErr(err error) bool { return errors.Is(err, errKeychainLocke
 // secretBoxSnapshot is the whole store, for a handover to a new build.
 func secretBoxSnapshot() (map[string][]byte, error) { return kcStore.snapshot() }
 
+// secretBoxLast is the whole store for the build that replaces this one now; nothing can be saved here after it.
+func secretBoxLast() (map[string][]byte, error) { return kcStore.last() }
+
+// secretBoxOf says whether build (buildID) is this one, so the store is its own already.
+func secretBoxOf(build string) bool { return kcStore.isOwn(build) }
+
 // secretBoxTidy deletes older builds' items once this build has its own (serve).
 func secretBoxTidy() { kcStore.prune() }
 

@@ -43,6 +43,8 @@ type RequestIn struct {
 	Proxy  *ProxySpec    `json:"proxy,omitempty"` // secrets: keep the values in opgate, add them on the way out (proxy.go)
 	Runs   string        `json:"runs,omitempty"`  // opgate run: the command that gets the values (joinRuns)
 	Value  string        `json:"value,omitempty"` // store: the secret; SubmitProcs moves it to Request.value at once
+	Key    string        `json:"key,omitempty"`   // handover: the key that came with an approved one (handover.go)
+	Final  bool          `json:"final,omitempty"` // handover: the last copy before the restart, only with Key
 }
 
 // Request is a pending or decided request. Caller is filled in by the server (peer process chain), not the client.
@@ -144,6 +146,10 @@ type Broker struct {
 	now    func() time.Time
 
 	kcSnapshot func() (map[string][]byte, error) // the keychain store, for a handover (serve: secretBoxSnapshot)
+	kcLast     func() (map[string][]byte, error) // the same, and nothing is saved after it (serve: secretBoxLast)
+	kcOwn      func(build string) bool           // the keychain store is that build's own (serve: secretBoxOf)
+	kcHanded   func()                            // after kcLast: ends the service soon (handoverExit)
+	handed     handedOver                        // the approved new build, guarded by mu
 	vault      *localStore                       // the local vault's page (vaultpage.go); nil: no page
 	creator    *itemCreator                      // opgate store (newitem.go); nil: store requests are refused
 
@@ -370,8 +376,8 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 	if err := b.validate(&in); err != nil {
 		return nil, err
 	}
-	value := in.Value
-	in.Value = ""
+	value, key := in.Value, in.Key
+	in.Value, in.Key = "", ""
 	if err := b.checkRefs(in); err != nil {
 		return nil, err
 	}
@@ -384,8 +390,10 @@ func (b *Broker) SubmitProcs(in RequestIn, ps []proc) (*Request, error) {
 		if b.kcSnapshot == nil {
 			return nil, errors.New("this opgate can't hand over its keychain store")
 		}
-		if err := checkHandoverPeer(ps, in.Name); err != nil {
+		if r, err := b.handoverUnasked(in, key, ps); err != nil {
 			return nil, fmt.Errorf("refused, nobody was asked: %w", err)
+		} else if r != nil {
+			return r, nil
 		}
 	}
 	var host *hostLimit
@@ -596,6 +604,7 @@ func (b *Broker) finish(r *Request, res Result) {
 				res = Result{Status: "error", Error: fmt.Sprintf("reading the keychain store: %v", err)}
 				break
 			}
+			b.giveInstallKey(r.Name, m)
 			res.Payload, _ = json.Marshal(m) // byte slices always encode
 		}
 	}

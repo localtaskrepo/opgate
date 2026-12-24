@@ -120,8 +120,11 @@ func (b *Broker) handleClient(c net.Conn) {
 		send(clientMsg{Event: "result", Result: &Result{Status: "error", Error: "opgate is " + err.Error()}})
 		return
 	}
-	b.working(1)
-	answered := sync.OnceFunc(func() { b.working(-1) })
+	answered := func() {}
+	if !in.Final { // a last copy stops opgate itself (handover.go), and stop would wait for it
+		b.working(1)
+		answered = sync.OnceFunc(func() { b.working(-1) })
+	}
 	defer answered()
 	r, err := b.SubmitProcs(in, peerProcs(c))
 	if err != nil {
@@ -131,6 +134,14 @@ func (b *Broker) handleClient(c net.Conn) {
 		}
 		send(clientMsg{Event: "result", Result: &res})
 		return
+	}
+	if in.Kind == KindHandover {
+		select {
+		case <-r.done: // needed no approval
+			send(clientMsg{Event: "result", ID: r.ID, Result: &r.result})
+			return
+		default:
+		}
 	}
 	send(clientMsg{Event: "pending", ID: r.ID, URL: b.URL(r), Summary: summary(r), Warning: r.Warning,
 		Until: r.Expires.Local().Format("15:04")})
@@ -606,7 +617,9 @@ func serve() error {
 	b.vault = vault
 	b.creator = newItemCreator()
 	b.push = notify
-	b.kcSnapshot = secretBoxSnapshot
+	sig := make(chan os.Signal, 1)
+	b.kcSnapshot, b.kcLast, b.kcOwn = secretBoxSnapshot, secretBoxLast, secretBoxOf
+	b.kcHanded = func() { time.AfterFunc(handoverExit, func() { sig <- syscall.SIGTERM }) }
 	b.passkeyCache = time.Minute
 	b.stCacheFor, b.stDir, b.stBox = 10*time.Minute, filepath.Join(filepath.Dir(cfg.AuditLog), "standing"), box
 	keys.OnUse = b.keyUsed
@@ -647,7 +660,6 @@ func serve() error {
 		}
 		secretBoxTidy() // older builds' items, once this build has its own
 	}()
-	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
 	err = serveUntil(errc, sig)
 	b.stop()

@@ -10,8 +10,8 @@ import (
 )
 
 // installStub stands in for every command install.sh runs that builds, signs or reaches this Mac's keychain and
-// launchd, and, copied by `go build`, for the new build. It logs its calls; $FAIL names the one that fails, $HANDOVER
-// is the handover's exit code.
+// launchd, and, copied by `go build`, for the new build. It logs its calls; $FAIL names the one that fails (final:
+// handover --final), $HANDOVER is the first handover's exit code.
 const installStub = `#!/bin/bash
 name=${0##*/}
 echo "$name $*" >> "$CALLS"
@@ -21,7 +21,9 @@ case "$name $1" in
   while [ "$1" != -o ]; do shift; done
   cp "$0" "$2" ;;
 "codesign -d") echo "designated => stub" ;;
-"opgate.new handover") exit "$HANDOVER" ;;
+"opgate.new handover")
+  [ "$2" = --final ] || exit "$HANDOVER"
+  [ "$FAIL" != final ] ;;
 "launchctl print") echo "state = running" ;;
 esac
 `
@@ -102,5 +104,21 @@ func TestInstallBrokenBuildIsNotReportedAsNotInstalled(t *testing.T) {
 		if code == 0 || !strings.Contains(stderr, fail+" failed") || strings.Contains(stderr, "not installed:") {
 			t.Errorf("%s: exit %d, stderr %q, calls %q", fail, code, stderr, calls)
 		}
+	}
+}
+
+// The last copy comes right before the restart, after everything that can still stop the install.
+func TestInstallLastCopyBeforeTheRestart(t *testing.T) {
+	const final = "opgate.new handover --final"
+	for _, handover := range []string{"0", "3"} {
+		code, stderr, calls := runInstall(t, handover, "")
+		i := slices.Index(calls, final)
+		if code != 0 || i < 1 || calls[i-1] != "opgate.new keychain-check --fresh" || !strings.HasPrefix(calls[i+1], "plutil ") {
+			t.Errorf("handover %s: exit %d, calls %q\n%s", handover, code, calls, stderr)
+		}
+	}
+	code, stderr, calls := runInstall(t, "0", "final", "--phone-only")
+	if code != 1 || !strings.Contains(stderr, "not installed: ") || calls[len(calls)-1] != final {
+		t.Errorf("last copy failed: exit %d, stderr %q, calls %q", code, stderr, calls)
 	}
 }

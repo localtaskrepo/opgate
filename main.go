@@ -42,6 +42,8 @@ const usage = `opgate: phone-approved 1Password access for agents
   opgate bootstrap REF                          store the service account token (owner, at the Mac)
   opgate handover                               get the keychain store from the running opgate after the owner's
                                                 approval on the phone (install.sh, before installing a new build)
+  opgate handover --final                       get it once more without asking, right before the restart (install.sh);
+                                                the running opgate then stops
   opgate keychain-check [--fresh]               can this build read its keychain item (install.sh, before installing;
                                                 --fresh: again from a new process, without waiting for a prompt)
   opgate serve                                  run the service (the launch agent)
@@ -87,6 +89,7 @@ func main() {
 	wait := fs.Duration("wait", envWait(), "read, run, ssh-add, store: how long to wait for the owner's decision (default $OPGATE_WAIT, else max_wait, 2h)")
 	name := fs.String("name", "phone", "enroll: passkey name")
 	fresh := fs.Bool("fresh", false, "keychain-check: from a new process, without waiting for a prompt")
+	final := fs.Bool("final", false, "handover: the last copy, right before the restart (no approval)")
 	proxied := fs.Bool("proxy", false, "run: keep the values in opgate and add them to requests to --host (proxy.go)")
 	var envs, hosts, headers envFlags
 	fs.Var(&envs, "env", "run: VAR=op://... or VAR=local://... (repeatable)")
@@ -180,7 +183,7 @@ func main() {
 		err = status("reload")
 	default:
 		var ok bool
-		if ok, err = platformCommand(cmd, fs, *fresh, cwd); !ok {
+		if ok, err = platformCommand(cmd, fs, *fresh, *final, cwd); !ok {
 			fmt.Fprint(os.Stderr, usage)
 			os.Exit(2)
 		}

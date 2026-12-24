@@ -81,6 +81,9 @@ elif [ "$rc" != 0 ]; then
   not_installed "the handover wasn't approved; run ./install.sh again and approve it on the phone"
 fi
 ~/.local/bin/opgate.new keychain-check --fresh || not_installed "this build still can't read its own keychain item"
+# last step before the restart: the store as it is now, with what changed since the approval (a Revoke). The running
+# build saves nothing more after it and ends by itself after 30 s, so nothing slow may come between this and the restart.
+~/.local/bin/opgate.new handover --final || not_installed "it couldn't get what changed on the phone since the approval; run ./install.sh again"
 mv ~/.local/bin/opgate.new ~/.local/bin/opgate
 install -m 755 ssh-sign ~/.local/bin/opgate-ssh-sign
 # the transparent op wrapper: a folder with only `opgate` and `op` (links), first on PATH (README.md)
