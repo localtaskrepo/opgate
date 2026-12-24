@@ -258,6 +258,75 @@ func TestVaultPage(t *testing.T) {
 	}
 }
 
+// verFailBox can't save the vault's version; everything else works.
+type verFailBox struct{ *memBlobs }
+
+func (b verFailBox) Save(name string, data []byte) error {
+	if name == vaultVerName {
+		return errors.New("keychain says no")
+	}
+	return b.memBlobs.Save(name, data)
+}
+
+// A change whose file was written took effect, even when the secret box can't save the new version: the page says so
+// with a note, and the history has it. One whose file wasn't written fails and leaves no line.
+func TestVaultChangeWithoutItsVersion(t *testing.T) {
+	e, s := vaultEnv(t)
+	a := newAuthenticator("approve.example")
+	e.enroll(a)
+	_, _, cookies := e.unlock(a, 0x05)
+	ref := "local://home/New/token"
+	changes := func() int {
+		raw, _ := os.ReadFile(e.b.cfg.AuditLog)
+		return strings.Count(string(raw), `"event":"vault-changed"`)
+	}
+	steps := []struct{ path, value, status string }{
+		{"/vault/put", "one", "stored"}, {"/vault/put", "two", "replaced"}, {"/vault/delete", "", "deleted"},
+	}
+	post := func(path, value string) (int, map[string]string) {
+		in, _ := json.Marshal(map[string]string{"ref": ref, "value": value})
+		code, body := postCookies(e, path, string(in), cookies)
+		var out map[string]string
+		if err := json.Unmarshal([]byte(body), &out); err != nil {
+			t.Fatalf("%s: %q: %v", path, body, err)
+		}
+		return code, out
+	}
+
+	good := s.box
+	s.box = verFailBox{good.(*memBlobs)}
+	for i, c := range steps {
+		before := changes()
+		code, out := post(c.path, c.value)
+		if code != http.StatusOK || out["status"] != c.status || !strings.Contains(out["note"], "version") {
+			t.Errorf("step %d, %s: %d %v", i, c.status, code, out)
+		}
+		if got, err := s.Resolve(context.Background(), ref); got != c.value || (c.value == "") != isUnknownRef(err) {
+			t.Errorf("step %d, %s: resolves to %q, %v", i, c.status, got, err)
+		}
+		if n := changes() - before; n != 1 {
+			t.Errorf("step %d, %s: %d lines in the history, want 1", i, c.status, n)
+		}
+	}
+
+	s.box = good
+	if code, out := post("/vault/put", "three"); code != http.StatusOK || out["note"] != "" {
+		t.Fatalf("put with a working box: %d %v", code, out)
+	}
+	if err := os.Mkdir(s.path+".new", 0o700); err != nil { // the file can't be written
+		t.Fatal(err)
+	}
+	before := changes()
+	for _, c := range steps[1:] {
+		if code, out := post(c.path, c.value); code != http.StatusBadRequest || out["error"] == "" {
+			t.Errorf("unwritten, %s: %d %v", c.path, code, out)
+		}
+	}
+	if got, _ := s.Resolve(context.Background(), ref); got != "three" || changes() != before {
+		t.Errorf("an unwritten change: value %q, %d new lines", got, changes()-before)
+	}
+}
+
 func TestVaultPageWithoutVault(t *testing.T) {
 	e := newEnv(t)
 	if code, _ := e.getPage("/vault"); code != http.StatusNotFound {

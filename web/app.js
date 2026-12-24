@@ -691,6 +691,13 @@ if (notify) {
 if ($('vault')) {
   const f = $('vform');
   const el = n => f.elements.namedItem(n); // not f.item: forms have methods by such names
+  const said = sessionStorage.getItem('opgate.vault'); // said before the reload
+  if (said) { sessionStorage.removeItem('opgate.vault'); say(said); }
+  const done = (text, note) => { // the change took effect; a note about it has to outlive the reload
+    say(text);
+    if (note) sessionStorage.setItem('opgate.vault', `${text} ${note}`);
+    location.reload();
+  };
   f.addEventListener('submit', async e => {
     e.preventDefault();
     const btn = f.querySelector('button[type=submit]');
@@ -700,8 +707,7 @@ if ($('vault')) {
     try {
       const r = await post('/vault/put', { ref, value: el('value').value });
       el('value').value = '';
-      say(`${r.status === 'replaced' ? 'Replaced' : 'Stored'} ${ref}.`);
-      location.reload();
+      done(`${r.status === 'replaced' ? 'Replaced' : 'Stored'} ${ref}.`, r.note);
     } catch (err) {
       say('Not stored: ' + err.message);
       btn.disabled = false;
@@ -722,8 +728,8 @@ if ($('vault')) {
       if (!confirm(`Delete ${ref}? Agents that use it will get nothing.`)) return;
       del.disabled = true;
       try {
-        await post('/vault/delete', { ref });
-        location.reload();
+        const r = await post('/vault/delete', { ref });
+        done(`Deleted ${ref}.`, r.note);
       } catch (err) {
         del.disabled = false;
         say('Not deleted: ' + err.message);

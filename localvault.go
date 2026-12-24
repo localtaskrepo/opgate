@@ -73,6 +73,10 @@ func parseLocalRef(ref string) (vault, item, field string, err error) {
 // errVaultDamaged: the vault file can't be trusted; local:// is off until the owner restores it.
 var errVaultDamaged = errors.New("the local vault is damaged")
 
+// errVersionUnsaved: the change took effect (the file is written), but the secret box couldn't save the new version.
+// Until it does, at the next read or change, the rollback check still compares with the version before.
+var errVersionUnsaved = errors.New("the vault is saved, but not its new version")
+
 type vaultEntry struct {
 	Value   string    `json:"value"`
 	Changed time.Time `json:"changed"`
@@ -182,7 +186,7 @@ func (s *localStore) load() (map[string]vaultEntry, []byte, uint64, error) {
 }
 
 // save seals m as version+1 (s.mu held): the file first, then the version in the secret box. The first save
-// creates the vault key.
+// creates the vault key. Any error but errVersionUnsaved means that the file wasn't replaced.
 func (s *localStore) save(m map[string]vaultEntry, key []byte, version uint64) error {
 	if key == nil {
 		key = make([]byte, 32)
@@ -216,7 +220,7 @@ func (s *localStore) save(m map[string]vaultEntry, key []byte, version uint64) e
 		return err
 	}
 	if err := s.box.Save(vaultVerName, []byte(strconv.FormatUint(next, 10))); err != nil {
-		return fmt.Errorf("vault saved, but noting its version failed (the next read fixes it): %w", err)
+		return fmt.Errorf("%w: %w", errVersionUnsaved, err)
 	}
 	return nil
 }
@@ -290,7 +294,8 @@ func (s *localStore) List() ([]vaultItem, error) {
 	return out, nil
 }
 
-// Put stores or replaces a value; replaced tells which. A damaged vault is never overwritten.
+// Put stores or replaces a value; replaced tells which. A damaged vault is never overwritten. With
+// errVersionUnsaved the value is stored all the same.
 func (s *localStore) Put(ref, value string) (replaced bool, err error) {
 	v, i, f, err := parseLocalRef(ref)
 	if err != nil {
@@ -319,7 +324,7 @@ func (s *localStore) Put(ref, value string) (replaced bool, err error) {
 	return replaced, s.save(m, key, ver)
 }
 
-// Delete removes a value.
+// Delete removes a value. With errVersionUnsaved it is gone all the same.
 func (s *localStore) Delete(ref string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

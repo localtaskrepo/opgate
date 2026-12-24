@@ -47,6 +47,20 @@ func (b *Broker) logVault(ref, what string) {
 		"vault-changed", "", "")
 }
 
+// vaultChanged records a change that took effect and is the page's answer to it. err is what Put or Delete returned:
+// any but errVersionUnsaved is a change that didn't happen.
+func (b *Broker) vaultChanged(ref, what string, err error) (any, error) {
+	out := map[string]string{"status": what}
+	if errors.Is(err, errVersionUnsaved) {
+		log.Printf("local vault: %s %s: %v", what, ref, err)
+		out["note"] = "The vault's new version couldn't be saved in the keychain yet; opgate tries again each time it reads the vault."
+	} else if err != nil {
+		return nil, err
+	}
+	b.logVault(ref, what)
+	return out, nil
+}
+
 func (b *Broker) vaultRoutes(mux *http.ServeMux) {
 	page := template.Must(template.ParseFS(web, "web/vault.html"))
 	mux.HandleFunc("GET /vault", func(w http.ResponseWriter, req *http.Request) {
@@ -81,21 +95,13 @@ func (b *Broker) vaultRoutes(mux *http.ServeMux) {
 	}
 	change("/vault/put", func(ref, value string) (any, error) {
 		replaced, err := b.vault.Put(ref, value)
-		if err != nil {
-			return nil, err
-		}
 		what := "stored"
 		if replaced {
 			what = "replaced"
 		}
-		b.logVault(ref, what)
-		return map[string]string{"status": what}, nil
+		return b.vaultChanged(ref, what, err)
 	})
 	change("/vault/delete", func(ref, _ string) (any, error) {
-		if err := b.vault.Delete(ref); err != nil {
-			return nil, err
-		}
-		b.logVault(ref, "deleted")
-		return map[string]string{"status": "deleted"}, nil
+		return b.vaultChanged(ref, "deleted", b.vault.Delete(ref))
 	})
 }
