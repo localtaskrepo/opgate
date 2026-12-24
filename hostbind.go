@@ -28,7 +28,7 @@ import (
 const sessionBindExt = "session-bind@openssh.com"
 
 // hostLimit is the host an approved key may sign for: the name the agent gave, what known_hosts was searched for
-// (ssh -G's hostkeyalias or hostname, and port) and the host keys found there.
+// (ssh -G's hostkeyalias, or hostname and port) and the host keys found there.
 type hostLimit struct {
 	Name string
 	Addr string
@@ -79,19 +79,24 @@ func sshHostKeys(name string) (*hostLimit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ssh -G %s: %w", name, err)
 	}
+	return hostLimitFrom(name, string(out))
+}
+
+// hostLimitFrom is sshHostKeys with the settings ssh -G printed for name.
+func hostLimitFrom(name, settings string) (*hostLimit, error) {
 	cfg := map[string]string{}
-	for _, l := range strings.Split(string(out), "\n") {
+	for _, l := range strings.Split(settings, "\n") {
 		if k, v, ok := strings.Cut(strings.TrimSpace(l), " "); ok {
 			cfg[k] = v
 		}
 	}
-	host := cfg["hostkeyalias"]
-	if host == "" {
-		host = cfg["hostname"]
-	}
+	host := cfg["hostname"]
 	port, _ := strconv.Atoi(cfg["port"])
 	if port == 0 {
 		port = 22
+	}
+	if alias := cfg["hostkeyalias"]; alias != "" {
+		host, port = alias, 22 // ssh stores an alias without the port, as it does a host on port 22
 	}
 	files := strings.Fields(cfg["userknownhostsfile"] + " " + cfg["globalknownhostsfile"])
 	keys, err := knownHostKeys(files, host, port)

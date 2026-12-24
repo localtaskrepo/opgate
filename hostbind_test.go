@@ -274,6 +274,46 @@ func TestKnownHostKeys(t *testing.T) {
 	}
 }
 
+// The entry a host's keys are looked up under, from the settings ssh -G prints: ssh stores a HostKeyAlias without the
+// port, a plain host with a port other than 22 as [host]:port.
+func TestHostLimitFromSSHConfig(t *testing.T) {
+	alias, plain, other := newSigner(t).PublicKey(), newSigner(t).PublicKey(), newSigner(t).PublicKey()
+	f := filepath.Join(t.TempDir(), "known_hosts")
+	lines := knownhosts.Line([]string{"myalias"}, alias) + "\n" +
+		knownhosts.Line([]string{"[10.0.0.1]:42222"}, plain) + "\n" +
+		knownhosts.Line([]string{"10.0.0.1"}, other) + "\n"
+	if err := os.WriteFile(f, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, settings, label string
+		key                   ssh.PublicKey // nil: refused
+	}{
+		{"alias, port 22", "hostname 10.0.0.1\nport 22\nhostkeyalias myalias", "box (myalias)", alias},
+		{"alias, other port", "hostname 10.0.0.1\nport 42222\nhostkeyalias myalias", "box (myalias)", alias},
+		{"no alias, port 22", "hostname 10.0.0.1\nport 22", "box (10.0.0.1)", other},
+		{"no alias, other port", "hostname 10.0.0.1\nport 42222", "box (10.0.0.1:42222)", plain},
+		{"no key for the port", "hostname 10.0.0.1\nport 2222", "", nil},
+		{"no key for the alias", "hostname 10.0.0.1\nport 42222\nhostkeyalias elsewhere", "", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, err := hostLimitFrom("box", c.settings+"\nuserknownhostsfile "+f+" "+f+"2\nglobalknownhostsfile /dev/null\n")
+			if c.key == nil {
+				if err == nil || !strings.Contains(err.Error(), "no host key in known_hosts") {
+					t.Fatalf("got %+v, %v", h, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(h.Keys) != 1 || !h.has(c.key.Marshal()) || h.Label() != c.label {
+				t.Fatalf("label %q, keys %v", h.Label(), h.Fingerprints())
+			}
+		})
+	}
+}
+
 func TestSSHRequestWithHost(t *testing.T) {
 	e := newEnv(t)
 	a := newAuthenticator("approve.example")
