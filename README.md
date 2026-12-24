@@ -385,8 +385,10 @@ keychain and checks the same list.
 
 - `~/Library/Logs/opgate/opgate.log`: the service log; `audit.jsonl` next to it: every request, decision and key use
   (no values). Key uses (`key-used`) are removed after 90 days, except each key's newest, when the service starts and
-  then daily; every other line stays forever. `creds.jsonl` in the same folder: every change of a credential's
-  status or expiry the credential check found.
+  then daily; every other line stays forever. While `audit.jsonl` can't be written (full disk, wrong permissions),
+  requests are answered as before and the overview shows the cause and how many events were lost; the next event that
+  can be written puts the gap into the log and the history. A restart before that forgets the gap. `creds.jsonl` in
+  the same folder: every change of a credential's status or expiry the credential check found.
 - `~/.config/opgate/`: `install.env` (build values), `config.json` (timing), `mode`, `creds-latest.json` (the last
   credential check), `creds-state.json` (what the next check compares with to find changes), `vault.sealed` (the local
   vault; back it up: without it, and the keychain item with its key, the values are gone).

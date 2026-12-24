@@ -245,3 +245,34 @@ func TestDumpUnsavedKeyRevoke(t *testing.T) {
 		os.WriteFile(out+"-"+name+".html", []byte(page), 0o644)
 	}
 }
+
+// TestDumpAuditGap writes the overview while the audit log can't be written (locked) and once it can again (unlocked)
+// to $OPGATE_DUMP-auditfail.html and $OPGATE_DUMP-auditgap.html.
+func TestDumpAuditGap(t *testing.T) {
+	out := os.Getenv("OPGATE_DUMP")
+	if out == "" {
+		t.Skip("set OPGATE_DUMP")
+	}
+	e := overviewEnv(t)
+	a := newAuthenticator("approve.example")
+	e.enroll(a)
+	_, _, cookies := e.unlock(a, 0x05)
+	os.Remove(e.b.cfg.AuditLog)
+	os.Mkdir(e.b.cfg.AuditLog, 0o700) // every write fails
+	css, _ := web.ReadFile("web/app.css")
+	dump := func(name string) {
+		_, page := e.getPage("/", cookies...)
+		page = strings.Replace(page, `<link rel="stylesheet" href="/app.css">`, "<style>"+string(css)+"</style>", 1)
+		os.WriteFile(out+"-"+name+".html", []byte(page), 0o644)
+	}
+	for range 9 {
+		logGranted(e, "lost")
+	}
+	open := cookies
+	cookies = nil
+	dump("auditfail")
+	cookies = open
+	os.Remove(e.b.cfg.AuditLog)
+	logGranted(e, "next")
+	dump("auditgap")
+}

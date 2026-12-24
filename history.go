@@ -45,6 +45,11 @@ type auditLine struct {
 	Root   string    `json:"root"`
 	By     string    `json:"by"`
 	Detail string    `json:"detail"`
+
+	// log-gap only: how many events couldn't be written before it, and when; Detail is the cause
+	Lost     int       `json:"lost,omitzero"`
+	LostFrom time.Time `json:"lostFrom,omitzero"`
+	LostTo   time.Time `json:"lostTo,omitzero"`
 }
 
 // standingItem makes it a run of a standing rule (standing.go). detail is "standing rule: <name>", followed by
@@ -167,6 +172,16 @@ func (v *auditView) addItem(l auditLine, agent string) {
 		it.Type, it.Status, it.By, it.Title = "view", "approved", l.By, "History and details"
 		it.Reason = "unlocked with the passkey " + l.Detail
 		v.items = append(v.items, &it)
+	case "log-gap":
+		it := base
+		it.Type, it.Status, it.Title = "log", "failed", "Audit log"
+		from, to := l.LostFrom.Local().Format("Mon 2 Jan 15:04"), l.LostTo.Local().Format("Mon 2 Jan 15:04")
+		when := "at " + from
+		if to != from {
+			when = "from " + from + " to " + to
+		}
+		it.Reason = events(l.Lost) + " lost " + when + ": " + l.Detail
+		v.items = append(v.items, &it)
 	case "routed":
 		it := base
 		it.Command = agentCommand(l.Caller)
@@ -194,7 +209,15 @@ func (v *auditView) addItem(l auditLine, agent string) {
 	}
 }
 
-var typeLabels = map[string]string{"request": "Request", "reuse": "Reuse", "key": "Key use", "1password": "1Password", "op": "op command", "view": "Unlock", "settings": "Settings"}
+var typeLabels = map[string]string{"request": "Request", "reuse": "Reuse", "key": "Key use", "1password": "1Password", "op": "op command", "view": "Unlock", "settings": "Settings", "log": "Audit log"}
+
+// events is "1 event" or "9 events".
+func events(n int) string {
+	if n == 1 {
+		return "1 event"
+	}
+	return fmt.Sprintf("%d events", n)
+}
 
 // statusLabel is the pill text on the history page.
 func statusLabel(it HistItem) string {

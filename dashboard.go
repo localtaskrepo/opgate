@@ -38,7 +38,8 @@ const (
 	credsStaleAfter = 72 * time.Hour // the daily check counts as not running after 3 days
 	attentionWindow = 7 * 24 * time.Hour
 	statsWindow     = 30 * 24 * time.Hour
-	dismissNotify   = "notify" // Dismiss key of failed notifications
+	dismissNotify   = "notify"    // Dismiss key of failed notifications
+	dismissAuditGap = "audit-gap" // Dismiss key of events the audit log lost
 )
 
 type attnItem struct {
@@ -370,6 +371,7 @@ func (b *Broker) dashboard(req *http.Request) dashData {
 	}
 	b.attentionNow(&d, now)
 	d.Attention = append(d.Attention, b.notifyAttention(now)...)
+	d.Attention = append(d.Attention, b.auditAttention(now)...)
 	d.Active = b.activeNow(now)
 	b.credsSection(&d, now)
 	st, attn := b.auditFacts(now, b.loadDismissed())
@@ -407,12 +409,12 @@ func (b *Broker) dashboard(req *http.Request) dashData {
 }
 
 // lockedFailures is what a locked page says about past failures: how many there are, but not of what. Failed
-// notifications name no request and stay.
+// notifications and gaps in the audit log name no request and stay.
 func lockedFailures(attn []attnItem) []attnItem {
 	var out []attnItem
 	n := 0
 	for _, a := range attn {
-		if a.Dismiss == dismissNotify {
+		if a.Dismiss == dismissNotify || a.Dismiss == dismissAuditGap {
 			out = append(out, a)
 		} else {
 			n++
@@ -479,6 +481,18 @@ func (b *Broker) attentionNow(d *dashData, now time.Time) {
 		}
 		d.Attention = append(d.Attention, it)
 	}
+}
+
+// auditAttention: the audit log can't be written right now. Once it can, the gap is in the log and auditFacts shows it.
+func (b *Broker) auditAttention(now time.Time) []attnItem {
+	lost := b.audit.failing()
+	if lost.n == 0 {
+		return nil
+	}
+	return []attnItem{{Level: "bad", Title: "Audit log can't be written: " + events(lost.n) + " lost",
+		Text: "Cause: " + lost.cause + ". Requests are answered as before, but the history misses them. Free disk space or " +
+			"fix the permissions of audit.jsonl; opgate tries again with the next event.",
+		When: "since " + clock(now, lost.first) + " · last " + clock(now, lost.last)}}
 }
 
 // activeNow lists live grants, open `run --proxy` sessions and opgate's loaded keys, each with its activity page (uses, Revoke).
@@ -632,6 +646,7 @@ func (b *Broker) auditFacts(now time.Time, dismissed map[string]time.Time) (stat
 		fl.last, fl.text, fl.raw = at, f.text, f.raw
 	}
 	notifyN, notifyLast := 0, time.Time{}
+	lostN, lostLast, lostCause := 0, time.Time{}, ""
 	for _, l := range b.auditLog.readFacts(b.cfg.AuditLog) {
 		if now.Sub(l.Time) > statsWindow {
 			continue
@@ -711,6 +726,11 @@ func (b *Broker) auditFacts(now time.Time, dismissed map[string]time.Time) (stat
 				notifyN++
 				notifyLast = l.Time
 			}
+		case "log-gap":
+			if t, ok := dismissed[dismissAuditGap]; recent && (!ok || t.Before(l.Time)) {
+				lostN += l.Lost
+				lostLast, lostCause = l.Time, l.Detail
+			}
 		}
 		if uses {
 			for _, name := range l.Names {
@@ -739,6 +759,11 @@ func (b *Broker) auditFacts(now time.Time, dismissed map[string]time.Time) (stat
 		attn = append(attn, attnItem{Level: "warn", Title: fmt.Sprintf("Notifications failed %d× this week", notifyN),
 			Text: "The requests still waited on this page, but no push arrived (no device set up, the push service or the Mac's network).",
 			When: "last " + clock(now, notifyLast), Dismiss: dismissNotify})
+	}
+	if lostN > 0 {
+		attn = append(attn, attnItem{Level: "warn", Title: "Audit log missed " + events(lostN),
+			Text:    "It couldn't be written (" + lostCause + "), so the history has a gap. Writing worked again at " + clock(now, lostLast) + ".",
+			Dismiss: dismissAuditGap})
 	}
 	if len(lat) > 0 {
 		slices.Sort(lat)

@@ -41,7 +41,8 @@ type auditFact struct {
 	Kind             string
 	Agent            string
 	Names            []string // the items used (itemNames)
-	Detail           string   // error and scheduled runs only
+	Detail           string   // error, scheduled runs and log-gap only
+	Lost             int      // log-gap only: the events that couldn't be written
 	Title            string   // error only: what was asked for
 	Unanswered       bool
 	ScheduledRefused bool // a scheduled run that never got its values
@@ -140,6 +141,8 @@ func (v *auditView) addFact(l auditLine, agent string) {
 		if len(l.Refs) > 0 && (l.Kind == KindSecrets || l.Kind == KindSSH || l.Kind == KindRestore || l.Kind == KindStore) {
 			fact.Title = pageTitle(&Request{RequestIn: RequestIn{Kind: l.Kind, Refs: l.Refs}})
 		}
+	case l.Event == "log-gap":
+		fact.Detail, fact.Lost = l.Detail, l.Lost
 	case !slices.Contains([]string{"asked", "approved", "denied", "expired", "granted", "key-used", "routed", "notify-failed"}, l.Event):
 		return
 	}

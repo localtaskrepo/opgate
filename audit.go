@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"iter"
 	"log"
 	"os"
@@ -24,6 +26,7 @@ const (
 type Audit struct {
 	mu   sync.Mutex
 	path string
+	lost lostEvents
 }
 
 func (a *Audit) Log(r *Request, event, by, detail string) {
@@ -42,19 +45,78 @@ func (a *Audit) Log(r *Request, event, by, detail string) {
 	})
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
+	if err := a.append(line); err != nil {
 		log.Printf("audit: %v", err)
-		return
+		a.lost.add(time.Now(), err)
 	}
-	f, err := os.OpenFile(a.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+}
+
+// lostEvents are the events that couldn't be written since the last one that could.
+type lostEvents struct {
+	n           int
+	first, last time.Time
+	cause       string // of the last one, without the path: the locked page shows it
+}
+
+func (l *lostEvents) add(at time.Time, err error) {
+	if l.n == 0 {
+		l.first = at
+	}
+	l.n++
+	l.last, l.cause = at, err.Error()
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		l.cause = pe.Err.Error()
+	}
+}
+
+// failing returns the events lost so far while the log can't be written; n is 0 when the last write worked.
+func (a *Audit) failing() lostEvents {
+	if a == nil {
+		return lostEvents{}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lost
+}
+
+// append writes one line, after a log-gap line when events before it were lost. The caller holds a.mu.
+func (a *Audit) append(line []byte) error {
+	if err := os.MkdirAll(filepath.Dir(a.path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(a.path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		log.Printf("audit: %v", err)
-		return
+		return err
 	}
 	defer f.Close()
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		log.Printf("audit: %v", err)
+	if err := endCutOffLine(f); err != nil {
+		return err
 	}
+	if a.lost.n > 0 {
+		gap, _ := json.Marshal(auditLine{Time: time.Now().Truncate(time.Second), ID: randomID(6), Event: "log-gap",
+			Detail: a.lost.cause, Lost: a.lost.n, LostFrom: a.lost.first, LostTo: a.lost.last})
+		if _, err := f.Write(append(gap, '\n')); err != nil {
+			return err
+		}
+		a.lost = lostEvents{}
+	}
+	_, err = f.Write(append(line, '\n'))
+	return err
+}
+
+// endCutOffLine ends a last line that a failed write left without its line end, so the next one isn't glued to it.
+func endCutOffLine(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return err
+	}
+	last := make([]byte, 1)
+	if _, err := f.ReadAt(last, info.Size()-1); err != nil || last[0] == '\n' {
+		return err
+	}
+	_, err = f.Write([]byte("\n"))
+	return err
 }
 
 // auditLines yields the log's lines, however long (a too-long line must not end the reading, as with
