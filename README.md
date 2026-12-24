@@ -25,8 +25,13 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
   it. A first argument that is a flag makes all the arguments part of the subcommand, so a job started with a commit
   ID there asks again for each commit. Agents and terminals keep their own sessions, also for a listed script.
 - **The `op` wrapper.** `~/.local/opgate/bin/op` routes `op read`, `op run`, `op document get` and
-  `op item get … --fields … --reveal` through opgate and passes every other command unchanged to
-  `/opt/homebrew/bin/op` (`op item create` and `op item edit` need Touch ID at the Mac).
+  `op item get … --fields … --reveal` through opgate and passes every other command, also these
+  with a flag opgate doesn't know, unchanged to `/opt/homebrew/bin/op` (`op item create` and `op item edit` need Touch
+  ID at the Mac). Two cases are refused with exit 1 instead. In modes `auto` and `phone` while nobody is at the Mac,
+  every command it would pass on, except `--version`, `--help`, `help` and `completion`: `op` would wait for a Touch
+  ID nobody gives (`OPGATE_WAIT_FOR_TOUCHID=1` passes it on anyway). And in every mode, an `op run` whose env files or
+  environment hold a `local://` reference (Local vault, below) with a flag other than `--env-file`, `--account` and
+  `--no-masking`: the real `op` can't read the local vault.
 - **Saving a new secret** (`<command that prints it> | opgate store --reason "…" op://<vault>/<item>/<field>`): once
   approved on the phone, the value from stdin becomes a new 1Password item with that one field. Existing items are
   never changed: a name that is taken (also in other case or punctuation) is refused before anyone is asked, and
