@@ -165,9 +165,9 @@ func TestHostLimitedKey(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		mu.Lock()
-		r, u := strings.Join(refused, "|"), strings.Join(used, ",")
+		r, u, nr, nu := strings.Join(refused, "|"), strings.Join(used, ","), len(refused), len(used)
 		mu.Unlock()
-		if len(refused) == 4 && len(used) == 2 {
+		if nr == 4 && nu == 2 {
 			if !strings.Contains(r, "another host") || !strings.Contains(r, "not a login") || !strings.Contains(r, "forwarded") {
 				t.Fatalf("refusals: %s", r)
 			}
@@ -177,7 +177,7 @@ func TestHostLimitedKey(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("refused %v, used %v", refused, used)
+			t.Fatalf("refused %s, used %s", r, u)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
