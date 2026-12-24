@@ -96,6 +96,7 @@ type dashData struct {
 	Attention               []attnItem
 	Active                  []activeItem
 	Hist                    histPage // the History tab's first page (empty when locked)
+	CredsOff                bool     // the build names no registry
 	HasCreds                bool
 	CredsChecked            string    // "5 min ago"
 	CredsAt                 time.Time // when the check ran (the signature's part of CredsChecked)
@@ -536,7 +537,12 @@ func (b *Broker) activeNow(now time.Time) []activeItem {
 
 var statusOrder = map[string]int{"expired": 0, "invalid": 1, "expiring": 2, "ok": 3, "unknown": 4}
 
+// credsSection shows the last credential check. Without a registry in the build there is none: a result an earlier
+// build left behind says nothing about today and is not shown.
 func (b *Broker) credsSection(d *dashData, now time.Time) {
+	if d.CredsOff = defaultRegistryPath() == ""; d.CredsOff {
+		return
+	}
 	snap, err := readSnapshot(snapshotPath(b.cfg))
 	if err != nil {
 		d.Attention = append(d.Attention, attnItem{Level: "warn", Title: "No credential check yet",

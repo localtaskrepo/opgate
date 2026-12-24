@@ -24,14 +24,22 @@ import (
 // Markers that may only appear on an unlocked overview page.
 var hiddenFacts = []string{"STORE-op://Agents/Hidden", "USED-BY-marker", "ROTATE-marker", "REVOKE-marker", "PROBE-DETAIL-marker", "SCOPE-marker"}
 
-// overviewEnv is newEnv with the snapshot and the audit log in temp folders.
+// overviewEnv is newEnv with the snapshot and the audit log in temp folders, in a build that names a registry.
 func overviewEnv(t *testing.T) *env {
 	e := newEnv(t)
+	setRegistry(t, "~/reg.json")
 	dir := t.TempDir()
 	e.b.cfg.Socket = filepath.Join(dir, "opgate.sock")
 	e.b.cfg.AuditLog = filepath.Join(dir, "audit.jsonl")
 	e.b.audit = &Audit{path: e.b.cfg.AuditLog}
 	return e
+}
+
+// setRegistry sets the build's credential registry for this test.
+func setRegistry(t *testing.T, path string) {
+	saved := credsReg
+	t.Cleanup(func() { credsReg = saved })
+	credsReg = path
 }
 
 func writeTestSnapshot(t *testing.T, e *env, at time.Time) {
@@ -494,6 +502,27 @@ func TestOverviewAllClear(t *testing.T) {
 	if !strings.Contains(page, "All clear") || !strings.Contains(page, "Nothing: no same-again grants and no loaded keys") {
 		t.Errorf("empty overview:\n%s", page)
 	}
+}
+
+// Without a registry in the build there is no credential check to warn about, also when an earlier build left a result.
+func TestOverviewWithoutCredentialRegistry(t *testing.T) {
+	e := overviewEnv(t)
+	setRegistry(t, "")
+	check := func(when string) {
+		t.Helper()
+		_, page := e.getPage("/")
+		if !strings.Contains(page, "All clear") || !strings.Contains(page, "The credential check is off") {
+			t.Errorf("%s: not all clear with the check off", when)
+		}
+		for _, no := range []string{"No credential check yet", "Credential check not running", "No result yet", "Broken token"} {
+			if strings.Contains(page, no) {
+				t.Errorf("%s: the page says %q", when, no)
+			}
+		}
+	}
+	check("no result")
+	writeTestSnapshot(t, e, time.Now().Add(-4*24*time.Hour))
+	check("old result left behind")
 }
 
 func TestActivitiesWithoutUsesAreForgotten(t *testing.T) {

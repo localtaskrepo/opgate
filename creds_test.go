@@ -844,9 +844,7 @@ func TestCredsRegistryBuildValue(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("OPGATE_CREDS_DIR", dir)
-	saved := credsReg
-	t.Cleanup(func() { credsReg = saved })
-	credsReg = ""
+	setRegistry(t, "")
 	if _, code := capture(t, func() int { return credsMain([]string{"validate"}) }); code != 1 {
 		t.Errorf("no registry: exit %d", code)
 	}

@@ -153,6 +153,7 @@
     <p class="note" style="font-size:14px">Candidates for removal from the Agents vault, unless something outside opgate uses them.</p>
     <ol class="toplist">{{range .Unused}}<li><span>{{.Title}}</span><b class="soft">{{if eq .LastDay "-"}}never seen{{else}}last {{.LastDay}}{{end}}</b></li>{{end}}</ol>
   </details>{{end}}
+  {{else if .CredsOff}}<p class="note">The credential check is off: this build names no registry (<code>OPGATE_CREDS_REGISTRY</code> in <code>install.env</code>).</p>
   {{else}}<p class="note">No result yet: the daily check (<code>opgate creds</code>) hasn't run.</p>{{end}}
 
   </section>
