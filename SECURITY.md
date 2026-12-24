@@ -39,10 +39,13 @@ Agents run as the same user and can edit any file opgate reads, so what decides 
   build shows the key and gets the store as it is then; a request without the key is refused. After that copy
   the running opgate saves nothing and ends within about 30 seconds: a Revoke in that time takes the access away, but
   the page says that it holds only until opgate restarts. Until the last copy, the new build's item is marked
-  unfinished and opgate refuses to run with it, so a copy left by a failed install can't bring back what was revoked
-  since. All of this is in keychain items and memory, in no file agents can write. Without a key (a copy made at
-  the Mac, or from an opgate without this step) the new build only compares the items' change times and stops
-  if another one is newer. That catches an ordinary change, but isn't proof against a program that alters those times.
+  unfinished and opgate refuses to run with it, so a copy left by an install that failed before then can't bring back
+  what was revoked since. All of this is in keychain items and memory, in no file agents can write.
+- **A copy left by an install that failed after the last copy** doesn't undo a later Revoke either: the old build
+  starts again and saves the Revoke in its own item, and at its first start the new build compares the items' change
+  times and refuses to run if another build's item is newer than its copy. Without a key (a copy made at the Mac, or
+  from an opgate without the last copy) the install makes the same comparison and stops. The times catch every
+  ordinary change that is a second or more later, but aren't proof against a program that alters them.
 - **Build values** (public URL, passkey RP ID, allowed proxy addresses, control item) are compiled into the signed
   binary. Changing them is a rebuild, and a rebuild needs that approval.
 - **Notification settings and the Web Push key** are in the same keychain item, so agents can't read or silence

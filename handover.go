@@ -16,6 +16,10 @@ import (
 // value is the key for the last copy, empty if the running build gave none (an older version, or the copy was made at the Mac).
 const installKeyBlob = "install-key"
 
+// installCopied is installKeyBlob's value once the last copy is made: opgate may start with the copy unless another
+// build's item changed after it (the install failed there and the old build went on). The first start removes it.
+const installCopied = "copied"
+
 // handoverExit is how long opgate runs on after the last copy. install.sh restarts it within seconds; if the install
 // fails there, launchd starts whichever build is in place, with its own up-to-date store.
 const handoverExit = 30 * time.Second

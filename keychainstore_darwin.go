@@ -48,6 +48,8 @@ type keychainStore struct {
 	kc  kcBackend
 	own string // this build's account (ownAccount)
 	end bool   // the last copy went to the next build: nothing is saved any more (last)
+
+	refused func(error) // the service runs with this store (start): told when it must not
 }
 
 var kcStore = &keychainStore{kc: realKeychain{}}
@@ -157,16 +159,89 @@ func (s *keychainStore) newest() (string, error) {
 	return best.Account, nil
 }
 
-// errUnfinished: this build's item is a copy from an install that didn't finish, so a Revoke since may be missing.
+// errUnfinished: this build's item is a copy from an install that didn't finish, or one another build's item changed
+// after, so a Revoke since may be missing.
 var errUnfinished = errors.New("this build's keychain item is a copy from an unfinished install: run ./install.sh")
+
+// start is the service's first look at the store, before it answers anyone: an error means it must not run with it.
+// A store that can't be read yet (the Mac is locked, or a prompt is needed) is checked at its first read instead;
+// refused hears of it then.
+func (s *keychainStore) start(refused func(error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refused = refused
+	m, err := s.readOwn()
+	if err == nil {
+		err = s.checkCopy(m)
+	}
+	if errors.Is(err, errUnfinished) {
+		return err
+	}
+	return nil
+}
 
 // readFinished is readAll for running opgate, which must not use an unfinished copy.
 func (s *keychainStore) readFinished() (map[string][]byte, error) {
 	m, err := s.readAll()
-	if _, ok := m[installKeyBlob]; ok && err == nil {
-		return nil, errUnfinished
+	if err == nil {
+		err = s.checkCopy(m)
 	}
-	return m, err
+	if err != nil {
+		if s.refused != nil && errors.Is(err, errUnfinished) {
+			s.refused(err)
+		}
+		return nil, err
+	}
+	return m, nil
+}
+
+// checkCopy refuses this build's store m if it is an install's copy that isn't finished or is out of date. The service
+// takes the mark off a good one: from then on this is the store that changes, and other items may be newer (a next
+// build's copy). Other commands leave the mark, or running one with a build that isn't installed would end the check.
+func (s *keychainStore) checkCopy(m map[string][]byte) error {
+	mark, ok := m[installKeyBlob]
+	if !ok {
+		return nil
+	}
+	if string(mark) != installCopied {
+		return errUnfinished
+	}
+	// The same second is fine: the running build often saves right before the last copy, and nothing after it.
+	if newer, err := s.changedSince(time.Time.After); err != nil {
+		return err
+	} else if newer != "" {
+		return fmt.Errorf("%w (%s changed after it)", errUnfinished, newer)
+	}
+	if s.refused == nil {
+		return nil
+	}
+	delete(m, installKeyBlob)
+	return s.writeAll(m)
+}
+
+// changedSince is another build's item whose change time is late compared to this build's item ("": none).
+func (s *keychainStore) changedSince(late func(other, mine time.Time) bool) (string, error) {
+	items, err := s.kc.list()
+	if err != nil {
+		return "", err
+	}
+	mine := s.ownMod(items)
+	for _, it := range items {
+		if storeAccount(it.Account) && it.Account != s.ownAccount() && late(it.Mod, mine) {
+			return it.Account, nil
+		}
+	}
+	return "", nil
+}
+
+// ownMod is when this build's own item last changed (the zero time: it has none).
+func (s *keychainStore) ownMod(items []kcItem) time.Time {
+	for _, it := range items {
+		if it.Account == s.ownAccount() {
+			return it.Mod
+		}
+	}
+	return time.Time{}
 }
 
 // snapshot is everything in the store, for `opgate handover` (the running build gives it to a new one).
@@ -202,14 +277,15 @@ func (s *keychainStore) adopt(m map[string][]byte) error {
 	return s.writeAll(m)
 }
 
-// adoptAnswer keeps the store in the running build's answer; final: it is complete, and opgate may run with it.
+// adoptAnswer keeps the store in the running build's answer; final: it is complete, and opgate may run
+// with it as long as no other build saves something (checkCopy).
 func (s *keychainStore) adoptAnswer(res *Result, final bool) error {
 	var m map[string][]byte
 	if err := json.Unmarshal(res.Payload, &m); err != nil {
 		return fmt.Errorf("the running build's answer: %w", err)
 	}
-	if final {
-		delete(m, installKeyBlob)
+	if final && len(m) > 0 {
+		m[installKeyBlob] = []byte(installCopied)
 	} else if _, ok := m[installKeyBlob]; !ok && len(m) > 0 { // an older running build, without keys
 		m[installKeyBlob] = []byte{}
 	}
@@ -219,7 +295,7 @@ func (s *keychainStore) adoptAnswer(res *Result, final bool) error {
 // ownCopy is what this build's own item is (read without a prompt).
 type ownCopy struct {
 	exists     bool
-	unfinished bool   // from an install that isn't finished (installKeyBlob)
+	unfinished bool   // opgate can't run with it: from an install that isn't finished, or out of date (checkCopy)
 	key        string // for the last copy
 }
 
@@ -227,8 +303,17 @@ func (s *keychainStore) ownCopy() (ownCopy, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m, err := s.readOwn()
-	key, unfinished := m[installKeyBlob]
-	return ownCopy{exists: m != nil, unfinished: unfinished, key: string(key)}, err
+	if err != nil {
+		return ownCopy{}, err
+	}
+	c := ownCopy{exists: m != nil}
+	if key := string(m[installKeyBlob]); key != installCopied {
+		c.key = key
+	}
+	if err = s.checkCopy(m); errors.Is(err, errUnfinished) {
+		c.unfinished, err = true, nil
+	}
+	return c, err
 }
 
 // dropOwn deletes this build's own item. Only for a build that isn't the running one.
@@ -245,8 +330,10 @@ func (s *keychainStore) copyForInstall() error {
 	if err != nil {
 		return err
 	}
-	if _, unfinished := m[installKeyBlob]; m != nil && !unfinished {
-		return nil
+	if m != nil {
+		if err := s.checkCopy(m); !errors.Is(err, errUnfinished) {
+			return err
+		}
 	}
 	m, _, err = s.readNewest()
 	if err != nil || m == nil { // nil: the first install, nothing to copy
@@ -265,22 +352,14 @@ func (s *keychainStore) finishUnchanged() error {
 	if err != nil || m == nil { // nil: the first install
 		return err
 	}
-	items, err := s.kc.list()
+	changed, err := s.changedSince(func(other, mine time.Time) bool { return !other.Before(mine) })
 	if err != nil {
 		return err
 	}
-	var mine time.Time
-	for _, it := range items {
-		if it.Account == s.ownAccount() {
-			mine = it.Mod
-		}
+	if changed != "" {
+		return fmt.Errorf("the running opgate's keychain item (%s) changed after this build's copy", changed)
 	}
-	for _, it := range items {
-		if storeAccount(it.Account) && it.Account != s.ownAccount() && !it.Mod.Before(mine) {
-			return fmt.Errorf("the running opgate's keychain item (%s) changed after this build's copy", it.Account)
-		}
-	}
-	delete(m, installKeyBlob)
+	m[installKeyBlob] = []byte(installCopied)
 	return s.writeAll(m)
 }
 
@@ -295,12 +374,7 @@ func (s *keychainStore) prune() {
 		log.Printf("keychain: listing opgate's items: %v", err)
 		return
 	}
-	var mine time.Time
-	for _, it := range items {
-		if it.Account == s.ownAccount() {
-			mine = it.Mod
-		}
-	}
+	mine := s.ownMod(items)
 	if mine.IsZero() {
 		return
 	}

@@ -8,8 +8,8 @@ package main
 //	                                       kernel; peerPID(conn): the pid at the other end of the request socket
 //	secretBox       secretbox_darwin.go    newSecretBox() blobStore: private values agents can't read (token, Web
 //	                                       Push key, settings, the local vault's key); secretBoxWaiting/Locked/
-//	                                       LockedErr: why it can't be read now; secretBoxSnapshot/Last/Of/
-//	                                       Tidy: handover
+//	                                       LockedErr: why it can't be read now; secretBoxStart/Snapshot/
+//	                                       Last/Of/Tidy: handover
 //	presence        presence_darwin.go     ownerAtMac(maxIdle): someone is at the computer (mode auto)
 //	serviceManager  service_darwin.go      serviceHint(): how to check and start the service
 //	listener        listener_unix.go       listenRequests, dialRequests, requestsUp: the request API's endpoint

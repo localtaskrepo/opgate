@@ -257,7 +257,9 @@ At the Mac, signed in as the user opgate runs for:
    From then until the restart the running opgate saves nothing: a Revoke in those seconds works at once, but the
    page says that it holds only until opgate restarts; revoke again after the restart. If the install fails there, the
    running opgate ends after 30 seconds and launchd starts it again. A new build can't run with a copy from an install
-   that didn't finish; run `./install.sh` again and it gets a new one, with a new push if opgate restarted since. A
+   that didn't finish; run `./install.sh` again and it gets a new one, with a new push if opgate restarted since. If
+   you put such a build in place by hand after the old one saved something, it ends at the start with "copy from an
+   unfinished install" in the log: run `./install.sh` at the Mac, which copies the old build's store after a prompt. A
    copy made at the Mac, or from an opgate without `--final`, can't be updated: if the store changed since, the
    install stops, and you run `./install.sh` again.
 

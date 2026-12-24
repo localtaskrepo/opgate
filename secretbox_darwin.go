@@ -28,6 +28,10 @@ func secretBoxLocked() error { return kcLocked.locked() }
 // secretBoxLockedErr: err is the locked keychain, which kcLocked already logged once.
 func secretBoxLockedErr(err error) bool { return errors.Is(err, errKeychainLocked) }
 
+// secretBoxStart is the service's check before it runs; an error, or refused later, means it must not (an install's
+// copy that is out of date).
+func secretBoxStart(refused func(error)) error { return kcStore.start(refused) }
+
 // secretBoxSnapshot is the whole store, for a handover to a new build.
 func secretBoxSnapshot() (map[string][]byte, error) { return kcStore.snapshot() }
 

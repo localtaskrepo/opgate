@@ -634,6 +634,15 @@ func serve() error {
 		return err
 	}
 	log.Printf("opgate %s starting", version)
+	errc := make(chan error, 3)
+	if err := secretBoxStart(func(err error) {
+		select {
+		case errc <- err:
+		default: // ending already
+		}
+	}); err != nil {
+		return err
+	}
 	keys := newAgent(cfg.UpstreamAgent)
 	box := newSecretBox()
 	pusher := &webPusher{blobs: box, client: &http.Client{Timeout: pushSendTimeout}, subject: cfg.PublicURL}
@@ -656,7 +665,6 @@ func serve() error {
 	keys.OnUpstream = b.upstreamUsed
 	go b.autoloadLoop()
 	go b.retryRevokedKeysLoop()
-	errc := make(chan error, 3)
 	go func() { errc <- keys.Serve(cfg.AgentSocket) }()
 	go func() { errc <- b.serveSocket(cfg.Socket) }()
 	go func() {

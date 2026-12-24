@@ -87,6 +87,25 @@ func (i *installEnv) final() {
 	}
 }
 
+// restartOld is launchd starting the old build again, after the last copy ended it and the install failed.
+func (i *installEnv) restartOld() {
+	i.t.Helper()
+	i.old = &keychainStore{kc: i.kc, own: i.old.own}
+	if err := i.old.start(func(error) {}); err != nil {
+		i.t.Fatal(err)
+	}
+	i.b.handed, i.b.stopping = handedOver{}, false
+	i.runOld()
+}
+
+// startNew is the service's start with the new build.
+func (i *installEnv) startNew() {
+	i.t.Helper()
+	if err := i.new.start(func(err error) { i.t.Error(err) }); err != nil {
+		i.t.Fatal(err)
+	}
+}
+
 func (i *installEnv) phoneAsked() int { return len(i.note.asked) }
 
 // revokeKey revokes the autoloaded key in the running build.
@@ -129,6 +148,7 @@ func TestRevokeAfterTheHandoverHoldsInTheNewBuild(t *testing.T) {
 		t.Errorf("the last copy: %d questions on the phone, %d ends of the running build", i.phoneAsked()-asked, i.ended)
 	}
 
+	i.startNew()
 	n := newEnv(t)
 	n.store, n.b.store, n.b.stDir, n.b.stBox = i.store, i.store, i.b.stDir, kcBox{i.new}
 	n.b.autoload(context.Background())
@@ -153,9 +173,7 @@ func TestRepeatedInstallGetsTheStoreAsItIsNow(t *testing.T) {
 		// the last copy was made, then the install failed: the running build has ended and started again
 		"after the last copy": {func(i *installEnv) {
 			i.final()
-			i.old = &keychainStore{kc: i.kc, own: i.old.own}
-			i.b.handed, i.b.stopping = handedOver{}, false
-			i.runOld()
+			i.restartOld()
 		}, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -175,6 +193,92 @@ func TestRepeatedInstallGetsTheStoreAsItIsNow(t *testing.T) {
 				t.Error("the new build has the store of the failed install")
 			}
 		})
+	}
+}
+
+// An install failed after the last copy, the old build went on and saved a Revoke: the new build's copy, put in place
+// by hand later, can't run opgate. A new install at the Mac (no opgate runs) takes the old build's store.
+func TestCopyOfAFailedInstallCannotUndoARevoke(t *testing.T) {
+	notRunning := func(RequestIn) (*Result, error) { return nil, errNotRunning }
+	i := newInstallEnv(t)
+	i.handover()
+	i.final()
+	if _, err := i.new.load("service-account-token"); err != nil { // a command run with the new build changes nothing
+		t.Fatal(err)
+	}
+	i.restartOld()
+	if err := i.revokeKey(); err != nil {
+		t.Fatal(err)
+	}
+	if err := i.new.start(func(error) {}); !errors.Is(err, errUnfinished) {
+		t.Errorf("the new build starts with the store from before the revoke: %v", err)
+	}
+	if err := i.new.save("notify-settings", []byte("{}")); !errors.Is(err, errUnfinished) {
+		t.Errorf("the old copy can be saved to, which makes it the newest: %v", err)
+	}
+	i.new.prune()
+	if i.kc.items[i.old.own] == nil {
+		t.Fatal("the store with the revoke is deleted")
+	}
+
+	i.new = &keychainStore{kc: i.kc, own: i.new.own}
+	if err := handover(i.new, "/w", notRunning); !errors.Is(err, errNoHandover) {
+		t.Fatalf("handover without a running opgate: %v", err)
+	}
+	if err := keychainCheck(i.new, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := finishHandover(i.new, "/w", notRunning); err != nil {
+		t.Fatal(err)
+	}
+	i.startNew()
+	if !strings.Contains(i.newHas(revokedKeysBlob), i.ref) {
+		t.Error("the repeated install has no revoke")
+	}
+}
+
+// The keychain is locked when the new build starts: the copy is checked at the first read that works.
+func TestCopyIsCheckedOnceTheKeychainOpens(t *testing.T) {
+	i := newInstallEnv(t)
+	i.handover()
+	i.final()
+	i.restartOld()
+	if err := i.revokeKey(); err != nil {
+		t.Fatal(err)
+	}
+	i.kc.fail[i.new.own] = errKeychainLocked
+	var refused error
+	if err := i.new.start(func(err error) { refused = err }); err != nil || refused != nil {
+		t.Fatalf("a locked keychain stops the start: %v %v", err, refused)
+	}
+	delete(i.kc.fail, i.new.own)
+	if _, err := i.new.load("service-account-token"); !errors.Is(err, errUnfinished) || !errors.Is(refused, errUnfinished) {
+		t.Errorf("load: %v, the service heard: %v", err, refused)
+	}
+}
+
+// Once it has run, a build starts again although a next build's copy is newer; and a repeated install after the last
+// copy needs nothing more when nothing changed and no opgate runs (launchctl failed).
+func TestInstalledBuildStartsAgain(t *testing.T) {
+	i := newInstallEnv(t)
+	i.handover()
+	i.final()
+	notRunning := func(RequestIn) (*Result, error) { return nil, errNotRunning }
+	if err := errors.Join(handover(i.new, "/w", notRunning), finishHandover(i.new, "/w", notRunning)); err != nil {
+		t.Fatal(err)
+	}
+	i.startNew()
+	i.new.prune()
+	if i.kc.items[i.old.own] != nil {
+		t.Error("the old build's item stays")
+	}
+	if err := i.kc.put("store-"+strings.Repeat("c", 24), []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	i.new = &keychainStore{kc: i.kc, own: i.new.own}
+	i.startNew()
+	if i.newHas("service-account-token") != "ops_x" {
+		t.Error("no token")
 	}
 }
 
