@@ -9,7 +9,7 @@ import (
 	onepassword "github.com/1password/onepassword-sdk-go"
 )
 
-// The messages are the ones in the SDK's core (onepassword-sdk-go 0.4.1, internal/wasm/core.wasm).
+// The messages are the ones in the SDK's core (onepassword-sdk-go 0.5.0, internal/wasm/core.wasm).
 func TestAuthError(t *testing.T) {
 	refused := errors.New("bad service account token, please rotate it: details")
 	notFound := errors.New("error resolving secret reference: no item matched the secret reference query")
@@ -21,12 +21,15 @@ func TestAuthError(t *testing.T) {
 		{"token refused", refused, true},
 		{"token invalid", errors.New("invalid service account token, please make sure you provide a valid service account token as parameter: details"), true},
 		{"session expired", errors.New("session expired"), true},
+		{"session expired after retries", errors.New("session seems expired even after retrying"), true},
 		{"not authenticated", errors.New("you are not authenticated"), true},
 		{"bad credentials", errors.New("bad credentials, please retry: details"), true},
 		{"authentication", errors.New("authentication error: details"), true},
 		{"throttle token", errors.New("service account token's throttle token is invalid. please create a new service account token: details"), true},
 		{"HTTP 401", errors.New("401 Unauthorized"), true},
 		{"device deleted", errors.New("cannot reauthorize this device because it was deleted in the meantime. re-try authentication"), true},
+		{"auth expired, typed", &onepassword.AuthExpiredError{}, true},
+		{"auth expired, typed and wrapped", fmt.Errorf("reading: %w", &onepassword.AuthExpiredError{}), true},
 		{"direct read refused, lookup failed otherwise", fmt.Errorf("%w (lookup: %w)", refused, notFound), true},
 		{"direct read failed otherwise, lookup refused", fmt.Errorf("%w (lookup: %w)", notFound, refused), true},
 

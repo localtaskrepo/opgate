@@ -96,13 +96,15 @@ func (s *opStore) dropRefused(c *onepassword.Client, err error) {
 	}
 }
 
-// authErrorTexts are the SDK core's messages for a refused token or session. The SDK (0.4.1) has no error type for
-// them; the core renews sessions itself, so any call on an existing client can return one.
+// authErrorTexts are the SDK core's messages for a refused token or session. The SDK (0.5.0) has an error type only for
+// an expired session (AuthExpiredError), and its core doesn't seem to send it yet; the core renews sessions itself, so
+// any call on an existing client can return one.
 var authErrorTexts = []string{
 	"bad service account token",
 	"invalid service account token",
 	"service account token's throttle token is invalid",
 	"session expired",
+	"session seems expired",
 	"you are not authenticated",
 	"bad credentials",
 	"authentication error",
@@ -116,6 +118,8 @@ func authError(err error) bool {
 	switch e := err.(type) { //nolint:errorlint // walks the wrapped errors itself, one at a time
 	case noMatch, unknownRef, *onepassword.RateLimitExceededError:
 		return false
+	case *onepassword.AuthExpiredError:
+		return true
 	case interface{ Unwrap() []error }:
 		return slices.ContainsFunc(e.Unwrap(), authError)
 	case interface{ Unwrap() error }:
