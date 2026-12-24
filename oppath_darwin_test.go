@@ -27,14 +27,11 @@ func TestCheckBootstrapOpIgnoresPATH(t *testing.T) {
 func TestServeConfigIgnoresSocketEnv(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("OPGATE_SOCKET", filepath.Join(t.TempDir(), "elsewhere.sock"))
-	c, err := serveConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := serveConfig()
 	if want := defaultConfig().Socket; c.Socket != want {
 		t.Fatalf("serve listens on %s, want %s", c.Socket, want)
 	}
-	if c, _ := loadConfig(); c.Socket == defaultConfig().Socket {
+	if c := loadConfig(); c.Socket == defaultConfig().Socket {
 		t.Fatal("clients no longer follow $OPGATE_SOCKET")
 	}
 }

@@ -71,7 +71,7 @@ func (e *envFlags) Set(v string) error { *e = append(*e, v); return nil }
 
 func main() {
 	if filepath.Base(os.Args[0]) == "op" { // ~/.local/opgate/bin/op -> opgate: the transparent op wrapper
-		cfg, _ := loadConfig()
+		cfg := loadConfig()
 		clientWait = envWait()
 		os.Exit(opShim(cfg, os.Args[1:]))
 	}
@@ -112,7 +112,7 @@ func main() {
 		err = serve()
 	case "read":
 		var vals map[string]string
-		cfg, _ := loadConfig()
+		cfg := loadConfig()
 		if fs.NArg() == 0 {
 			err = errors.New("usage: opgate read --reason TEXT op://<vault>/<item>/<field> | local://<vault>/<item>/<field> [more references]")
 			break
@@ -171,6 +171,10 @@ func main() {
 		fmt.Print(guideText())
 		printStanding(os.Stdout)
 	case "mode":
+		if fs.NArg() > 1 {
+			err = errors.New("usage: opgate mode [auto|phone|touchid]")
+			break
+		}
 		if fs.NArg() == 1 {
 			err = setMode(fs.Arg(0))
 		}
@@ -195,11 +199,7 @@ func main() {
 }
 
 func dial() (net.Conn, error) {
-	cfg, err := loadConfig()
-	if err != nil {
-		return nil, err
-	}
-	c, err := dialRequests(cfg.Socket)
+	c, err := dialRequests(loadConfig().Socket)
 	if err != nil {
 		return nil, fmt.Errorf("opgate service not reachable (%w): %s", err, serviceHint())
 	}
@@ -272,7 +272,7 @@ func run(envs []string, argv []string, reason, cwd string) error {
 	if err != nil {
 		return err
 	}
-	cfg, _ := loadConfig()
+	cfg := loadConfig()
 	env, err := runEnv(environ, nil, func(refs []string) (map[string]string, error) {
 		return resolve(cfg, refs, reason, short(strings.Join(argv, " "), 200), cwd)
 	})

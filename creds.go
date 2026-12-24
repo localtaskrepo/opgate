@@ -973,7 +973,7 @@ Values are never printed. Changes are logged to %s.
 
 func credsMain(args []string) int {
 	ctx := context.Background() // a command-line run: the client timeouts bound each probe
-	cfg, _ := loadConfig()
+	cfg := loadConfig()
 	logPath := filepath.Join(filepath.Dir(cfg.AuditLog), "creds.jsonl")
 	statePath := filepath.Join(filepath.Dir(cfg.Socket), "creds-state.json")
 	snapPath := snapshotPath(cfg)

@@ -629,10 +629,7 @@ func fieldLines(raw string) []string {
 }
 
 func serve() error {
-	cfg, err := serveConfig()
-	if err != nil {
-		return err
-	}
+	cfg := serveConfig()
 	log.Printf("opgate %s starting", version)
 	errc := make(chan error, 3)
 	if err := secretBoxStart(func(err error) {

@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -100,46 +102,74 @@ func defaultConfig() Config {
 	}
 }
 
-func loadConfig() (Config, error) {
+func loadConfig() Config {
 	// The file can only tune timing: everything that decides who may approve, which op runs or
 	// how long keys live is compiled in (agents can write this file; the build values above: install.env).
 	c := defaultConfig()
-	b, err := os.ReadFile(home(".config/opgate/config.json"))
-	if err == nil {
-		var f struct {
-			OpTimeout *Duration `json:"op_timeout"`
-			AwayIdle  *Duration `json:"away_idle"`
-			MaxWait   *Duration `json:"max_wait"`
-		}
-		if err = json.Unmarshal(b, &f); err != nil {
-			log.Printf("~/.config/opgate/config.json ignored: %v", err) // a typo must not take opgate down
-			err = nil
-		} else {
-			if f.OpTimeout != nil && f.OpTimeout.Duration >= 5*time.Second && f.OpTimeout.Duration <= 5*time.Minute {
-				c.OpTimeout = *f.OpTimeout
-			}
-			if f.AwayIdle != nil && f.AwayIdle.Duration >= 30*time.Second && f.AwayIdle.Duration <= time.Hour {
-				c.AwayIdle = *f.AwayIdle
-			}
-			if f.MaxWait != nil && f.MaxWait.Duration >= time.Minute && f.MaxWait.Duration <= 24*time.Hour {
-				c.MaxWait = *f.MaxWait
-			}
-		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		err = nil
-	}
+	c.loadTiming()
 	if s := os.Getenv("OPGATE_SOCKET"); s != "" { // tests
 		c.Socket = s
 	}
-	return c, err
+	return c
+}
+
+// loadTiming applies config.json. What it can't use is told and keeps its default: a typo must not take opgate down.
+func (c *Config) loadTiming() {
+	const file = "~/.config/opgate/config.json"
+	b, err := os.ReadFile(home(".config/opgate/config.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var f struct {
+		OpTimeout *Duration `json:"op_timeout"`
+		AwayIdle  *Duration `json:"away_idle"`
+		MaxWait   *Duration `json:"max_wait"`
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &f)
+	}
+	if err != nil {
+		warnOnce("%s ignored: %v", file, err)
+		return
+	}
+	for _, s := range []struct {
+		name     string
+		value    *Duration
+		setting  *Duration
+		min, max time.Duration
+		within   string
+	}{
+		{"op_timeout", f.OpTimeout, &c.OpTimeout, 5 * time.Second, 5 * time.Minute, "5s to 5m"},
+		{"away_idle", f.AwayIdle, &c.AwayIdle, 30 * time.Second, time.Hour, "30s to 1h"},
+		{"max_wait", f.MaxWait, &c.MaxWait, time.Minute, 24 * time.Hour, "1m to 24h"},
+	} {
+		switch {
+		case s.value == nil:
+		case s.value.Duration < s.min || s.value.Duration > s.max:
+			warnOnce("%s: %s %s is not within %s; using %s", file, s.name, s.value, s.within, s.setting)
+		default:
+			*s.setting = *s.value
+		}
+	}
+}
+
+var warned sync.Map // messages warnOnce has logged
+
+// warnOnce logs a message about a setting once per process: a command reads its settings several times, the service
+// reads the mode on every page view.
+func warnOnce(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	if _, told := warned.LoadOrStore(msg, true); !told {
+		log.Print("opgate: " + msg)
+	}
 }
 
 // serveConfig is loadConfig for the service: $OPGATE_SOCKET only points clients (tests) elsewhere, so an agent that
 // sets it for the launch agent can't move the service off the socket clients use and listen there itself.
-func serveConfig() (Config, error) {
-	c, err := loadConfig()
+func serveConfig() Config {
+	c := loadConfig()
 	c.Socket = defaultConfig().Socket
-	return c, err
+	return c
 }
 
 // vault is the 1Password vault of the control item, the one agents read from.

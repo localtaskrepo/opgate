@@ -28,15 +28,37 @@ const (
 
 func modeFile() string { return home(".config/opgate/mode") }
 
+// currentMode is $OPGATE_MODE, else the mode file, else auto. One that can't be used is told and skipped.
 func currentMode() string {
-	if m := os.Getenv("OPGATE_MODE"); validMode(m) {
-		return m
+	env := os.Getenv("OPGATE_MODE")
+	if validMode(env) {
+		return env
 	}
-	b, _ := os.ReadFile(modeFile())
-	if m := strings.TrimSpace(string(b)); validMode(m) {
-		return m
+	mode := fileMode()
+	if env != "" {
+		warnInvalidMode("$OPGATE_MODE", env, mode)
 	}
-	return ModeAuto
+	return mode
+}
+
+func fileMode() string {
+	b, err := os.ReadFile(modeFile())
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			warnOnce("~/.config/opgate/mode ignored: %v; using %s", err, ModeAuto)
+		}
+		return ModeAuto
+	}
+	m := strings.TrimSpace(string(b))
+	if !validMode(m) {
+		warnInvalidMode("~/.config/opgate/mode", m, ModeAuto)
+		return ModeAuto
+	}
+	return m
+}
+
+func warnInvalidMode(source, value, used string) {
+	warnOnce("%s: %q is not auto, phone or touchid; using %s", source, short(value, 40), used)
 }
 
 func validMode(m string) bool { return m == ModeAuto || m == ModePhone || m == ModeTouchID }

@@ -78,10 +78,7 @@ func nobodyAsked(t *testing.T) (Config, string) {
 	t.Setenv("OPGATE_REASON", "Check that nobody is asked")
 	t.Setenv("OPGATE_PRESENCE", "present")
 	t.Setenv("OPGATE_SOCKET", filepath.Join(dir, "s"))
-	cfg, err := loadConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := loadConfig()
 	listener, err := net.Listen("unix", cfg.Socket)
 	if err != nil {
 		t.Fatal(err)

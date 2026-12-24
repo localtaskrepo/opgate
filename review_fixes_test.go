@@ -131,9 +131,8 @@ func TestBrokenConfigKeepsDefaults(t *testing.T) {
 	t.Setenv("HOME", home)
 	os.MkdirAll(filepath.Join(home, ".config/opgate"), 0o700)
 	os.WriteFile(filepath.Join(home, ".config/opgate/config.json"), []byte(`{"away_idle": "2m",`), 0o600)
-	c, err := loadConfig()
-	if err != nil || c.AwayIdle.Duration != defaultConfig().AwayIdle.Duration {
-		t.Errorf("config %v, %v", c.AwayIdle, err)
+	if c := loadConfig(); c.AwayIdle != defaultConfig().AwayIdle {
+		t.Errorf("config %v", c.AwayIdle)
 	}
 }
 
@@ -144,8 +143,8 @@ func TestConfigMaxWait(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, ".config/opgate"), 0o700)
 	for v, want := range map[string]time.Duration{"8h": 8 * time.Hour, "10s": 2 * time.Hour, "48h": 2 * time.Hour} {
 		os.WriteFile(filepath.Join(home, ".config/opgate/config.json"), []byte(`{"max_wait": "`+v+`"}`), 0o600)
-		if c, err := loadConfig(); err != nil || c.MaxWait.Duration != want {
-			t.Errorf("max_wait %s: %v, %v; want %v", v, c.MaxWait, err, want)
+		if c := loadConfig(); c.MaxWait.Duration != want {
+			t.Errorf("max_wait %s: %v; want %v", v, c.MaxWait, want)
 		}
 	}
 }

@@ -211,6 +211,8 @@ after the owner approves its handover on the phone or allows it at the Mac. `~/.
 run time) only tunes timing: `op_timeout` (mode auto: how long 1Password's prompt gets before the phone is asked, 5 s
 to 5 min) `away_idle` (no input for this long counts as away, 30 s to 1 h) and `max_wait` (how long a request waits for the
 owner's decision, the default and the most a `--wait` gets, 1 min to 24 h, default 2 h), as Go durations (`"30s"`).
+A mode or timing value opgate can't use is skipped with a message on stderr (the service: its log) that names the value
+used instead; it never stops opgate or a command.
 
 ## Approval page behind HTTPS
 
