@@ -327,6 +327,84 @@ func TestVaultChangeWithoutItsVersion(t *testing.T) {
 	}
 }
 
+// A power cut must find either the old vault or the new one complete on disk, so the new file is synced before it
+// replaces the old one. One that can't be written or synced changes nothing.
+func TestVaultFileSyncedBeforeItReplaces(t *testing.T) {
+	ref := "local://home/a/b"
+	s, box := testVault(t)
+	mustPut(t, s, ref, "one")
+	resolves := func(want string) {
+		t.Helper()
+		// a store of its own: s is locked during a change
+		if got, err := newLocalStore(s.path, box).Resolve(context.Background(), ref); err != nil || got != want {
+			t.Errorf("resolves to %q, %v; want %q", got, err, want)
+		}
+	}
+	var steps []string
+	failing := ""
+	s.create = hooked(func(step string) error {
+		steps = append(steps, step)
+		if step == "sync" {
+			resolves("one") // still the old file
+		}
+		if step == failing {
+			return errors.New("disk says no")
+		}
+		return nil
+	})
+	for _, failing = range []string{"write", "sync"} {
+		_, putErr := s.Put(ref, "two")
+		for what, err := range map[string]error{"put": putErr, "delete": s.Delete(ref)} {
+			if err == nil || errors.Is(err, errVersionUnsaved) {
+				t.Errorf("%s with a failed %s: %v", what, failing, err)
+			}
+		}
+		resolves("one")
+		if v := string(box.m[vaultVerName]); v != "1" {
+			t.Errorf("failed %s: version %s in the secret box, want 1", failing, v)
+		}
+		if _, err := os.Stat(s.path + ".new"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("failed %s: the new file is left: %v", failing, err)
+		}
+	}
+	failing, steps = "", nil
+	mustPut(t, s, ref, "two")
+	resolves("two")
+	if strings.Join(steps, " ") != "write sync" {
+		t.Errorf("steps %v, want write, then sync", steps)
+	}
+}
+
+// While the vault's folder can't be synced, a power cut can bring the older file back: the change counts as done, but
+// the secret box keeps the version before, until a read finds the folder synced.
+func TestVaultFolderSyncedBeforeItsVersion(t *testing.T) {
+	ref := "local://home/a/b"
+	s, box := testVault(t)
+	mustPut(t, s, ref, "one")
+	dir := filepath.Dir(s.path)
+	if err := os.Chmod(dir, 0o300); err != nil { // files can be replaced, but the folder can't be opened to sync it
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := s.Put(ref, "two"); !errors.Is(err, errVersionUnsaved) {
+		t.Errorf("put: %v, want errVersionUnsaved", err)
+	}
+	for _, c := range []struct {
+		mode    os.FileMode
+		version string
+	}{{0o300, "1"}, {0o700, "2"}} {
+		if err := os.Chmod(dir, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Resolve(context.Background(), ref); err != nil || got != "two" {
+			t.Errorf("folder mode %o: resolves to %q, %v", c.mode, got, err)
+		}
+		if v := string(box.m[vaultVerName]); v != c.version {
+			t.Errorf("folder mode %o: version %s in the secret box, want %s", c.mode, v, c.version)
+		}
+	}
+}
+
 func TestVaultPageWithoutVault(t *testing.T) {
 	e := newEnv(t)
 	if code, _ := e.getPage("/vault"); code != http.StatusNotFound {

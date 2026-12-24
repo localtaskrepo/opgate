@@ -73,8 +73,8 @@ func parseLocalRef(ref string) (vault, item, field string, err error) {
 // errVaultDamaged: the vault file can't be trusted; local:// is off until the owner restores it.
 var errVaultDamaged = errors.New("the local vault is damaged")
 
-// errVersionUnsaved: the change took effect (the file is written), but the secret box couldn't save the new version.
-// Until it does, at the next read or change, the rollback check still compares with the version before.
+// errVersionUnsaved: the change took effect (the file is written), but its folder couldn't be synced or the secret box
+// couldn't save the new version. Until both work, at the next read or change, the rollback check still compares with the version before.
 var errVersionUnsaved = errors.New("the vault is saved, but not its new version")
 
 type vaultEntry struct {
@@ -92,14 +92,15 @@ type vaultFile struct {
 
 // localStore is the SecretStore for local:// references.
 type localStore struct {
-	mu   sync.Mutex
-	path string
-	box  blobStore
-	now  func() time.Time
+	mu     sync.Mutex
+	path   string
+	box    blobStore
+	now    func() time.Time
+	create func(path string) (trimFile, error) // the new file
 }
 
 func newLocalStore(path string, box blobStore) *localStore {
-	return &localStore{path: path, box: box, now: time.Now}
+	return &localStore{path: path, box: box, now: time.Now, create: createTrimFile}
 }
 
 func vaultAAD(version uint64) []byte {
@@ -178,7 +179,7 @@ func (s *localStore) load() (map[string]vaultEntry, []byte, uint64, error) {
 		return nil, nil, 0, fmt.Errorf("%w: %s is unreadable inside", errVaultDamaged, s.path)
 	}
 	if f.Version > want {
-		if err := s.box.Save(vaultVerName, []byte(strconv.FormatUint(f.Version, 10))); err != nil {
+		if err := s.noteVersion(f.Version); err != nil {
 			log.Printf("local vault: noting version %d: %v", f.Version, err) // still usable; the next write tries again
 		}
 	}
@@ -211,18 +212,40 @@ func (s *localStore) save(m map[string]vaultEntry, key []byte, version uint64) e
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
-	tmp := s.path + ".new"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	if err := s.replace(raw); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	if err := s.box.Save(vaultVerName, []byte(strconv.FormatUint(next, 10))); err != nil {
+	if err := s.noteVersion(next); err != nil {
 		return fmt.Errorf("%w: %w", errVersionUnsaved, err)
 	}
 	return nil
+}
+
+// replace puts raw in place of the vault file, which stays as it is until the new one is complete on disk.
+func (s *localStore) replace(raw []byte) error {
+	tmp := s.path + ".new"
+	f, err := s.create(tmp)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp) // gone already once it is the vault
+	_, err = f.Write(raw)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+// noteVersion saves the version of the file in place in the secret box. The folder is synced first: a power cut must
+// not bring back the older file once its version is refused.
+func (s *localStore) noteVersion(version uint64) error {
+	if err := syncDir(filepath.Dir(s.path)); err != nil {
+		return err
+	}
+	return s.box.Save(vaultVerName, []byte(strconv.FormatUint(version, 10)))
 }
 
 func localKey(vault, item, field string) string {

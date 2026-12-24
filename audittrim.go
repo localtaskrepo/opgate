@@ -15,7 +15,7 @@ import (
 // keepKeyUses is how long the audit log keeps key-used lines, which are most of it; every other line stays forever.
 const keepKeyUses = 90 * 24 * time.Hour
 
-// trimFile is the new log while it is written.
+// trimFile is a new file while it is written: the trimmed log, or the local vault (localvault.go).
 type trimFile interface {
 	io.WriteCloser
 	Sync() error
