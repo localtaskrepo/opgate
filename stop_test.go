@@ -32,7 +32,7 @@ func serveStoppable(t *testing.T, b *Broker, sock string) (stop func()) {
 
 func waitPending(t *testing.T, b *Broker) *Request {
 	t.Helper()
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(askLimit); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		if p := b.Pending(); len(p) > 0 {
 			return p[0]
 		}

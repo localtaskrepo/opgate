@@ -465,7 +465,7 @@ func TestOutFileWhileTheRequestWaits(t *testing.T) {
 		p.Ref, p.NoNewline, p.FileMode = outFileRef, true, 0o600
 		done := make(chan error, 1)
 		go func() { done <- shimRead(cfg, &p) }()
-		deadline := time.After(10 * time.Second)
+		deadline := time.After(askLimit)
 		for {
 			select {
 			case err := <-done:
