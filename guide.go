@@ -68,6 +68,9 @@ Rules:
   use --wait 115m: then you read "expired" instead of finding a killed command.
 - If it fails with "denied", "expired" or "error", tell the user and stop; do not ask again in a loop, with other
   item names, or try another way to get the secret.
+- "more than 30 requests in the last hour": opgate takes 30 new requests an hour, from all agents and scripts
+  together, and refused yours before anyone was asked. Tell the user and stop; don't retry in a loop. What the owner
+  approved as "same again" still works.
 - Ask for exactly the fields you need, in one call (several refs are fine), right before you use them. Never print,
   log or store the values (no files, no .env, no exports beyond the one command).
 - Not needing opgate: git commits (signed automatically), git push and ssh with the keys the owner

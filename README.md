@@ -17,6 +17,10 @@ What it protects and how approval is authenticated: [SECURITY.md](SECURITY.md).
 - **Approving.** The owner gets a push with what, why and who asked (the asking process chain, read from the
   kernel), opens the approval page and approves with a passkey, once or as "same again" for 15 minutes to an hour
   (the same references from the same script or command, folder and agent or terminal session). Deny needs no passkey.
+- **Limits.** One request names at most 8 references. opgate takes at most 30 new requests in any 60 minutes, for all
+  callers together and however they end; the next one is refused before anyone is asked ("more than 30 requests in the
+  last hour"). A request that a running "same again" approval covers asks nobody: it doesn't count toward the 30 and
+  still works when they are used up. Both limits are compiled in.
 - **"Same again" for scheduled jobs.** A job launchd starts has neither session, so each of its runs asks, unless the
   owner lists the script that calls opgate in the control item's `same-again` field. Its approval page then offers the same
   choice, and the grant covers the same references from the same script (path and content), subcommand and folder,

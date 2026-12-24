@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -42,6 +43,17 @@ func TestGuideKeepsFullWait(t *testing.T) {
 	g := strings.Join(strings.Fields(guideText()), " ")
 	for _, want := range []string{"Don't shorten that", `no "timeout"`, "unless the secret is useless later",
 		"keep waiting, don't withdraw it", "stops background commands after 2 h", "--wait 115m"} {
+		if !strings.Contains(g, want) {
+			t.Errorf("guide lacks %q", want)
+		}
+	}
+}
+
+// The guide names the hourly limit as compiled in, and tells agents to stop when it refuses a request.
+func TestGuideSaysWhatToDoAtTheHourlyLimit(t *testing.T) {
+	g := strings.Join(strings.Fields(guideText()), " ")
+	for _, want := range []string{fmt.Sprintf(`"more than %d requests in the last hour"`, defaultConfig().MaxPerHour),
+		"Tell the user and stop; don't retry in a loop"} {
 		if !strings.Contains(g, want) {
 			t.Errorf("guide lacks %q", want)
 		}
